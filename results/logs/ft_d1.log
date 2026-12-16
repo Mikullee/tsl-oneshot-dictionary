@@ -1,0 +1,38 @@
+{'k': 2, 'lr': 3e-05, 'ep': 5, 'T': 0.1, 'xw': 0.5, 'dc': 0, 'evalon': 'val', 'gb': 5.0, 'seed': 0, 'frac': 1.0}
+extra clips 3176 words 571
+prepared 1251 3382 3176 in 65s
+<All keys matched successfully>
+base cos seen 41.1/63.1/69.7 (n=824) untrained 47.1/66.1/71.3 (n=348) all 42.9/64.0/70.1 MRR 0.5273
+base cen seen 41.1/63.6/70.1 (n=824) untrained 46.8/66.1/71.8 (n=348) all 42.8/64.3/70.6 MRR 0.5273
+base dc  seen 43.3/64.9/70.6 (n=824) untrained 47.7/68.7/73.6 (n=348) all 44.6/66.0/71.5 MRR 0.5436
+  step 50 loss 2.294 1.462 t 1019s
+  step 100 loss 2.314 1.542 t 1486s
+ep0 loss 2.292 clip-clip 1.492 t 1860s peak 3.55GB
+ ep0 cos seen 44.7/66.4/71.5 (n=824) untrained 48.9/67.5/73.9 (n=348) all 45.9/66.7/72.2 MRR 0.5539
+ ep0 cen seen 44.2/66.5/71.5 (n=824) untrained 49.1/67.5/74.4 (n=348) all 45.6/66.8/72.4 MRR 0.5531
+ ep0 dc  seen 45.9/66.7/72.9 (n=824) untrained 48.9/68.7/75.3 (n=348) all 46.8/67.3/73.6 MRR 0.5626
+  step 50 loss 2.158 1.447 t 2636s
+  step 100 loss 2.152 1.479 t 3103s
+ep1 loss 2.161 clip-clip 1.464 t 3480s peak 3.57GB
+ ep1 cos seen 47.0/68.3/75.0 (n=824) untrained 50.3/67.8/75.3 (n=348) all 48.0/68.2/75.1 MRR 0.5749
+ ep1 cen seen 46.6/68.6/74.8 (n=824) untrained 50.3/67.8/75.3 (n=348) all 47.7/68.3/74.9 MRR 0.5733
+ ep1 dc  seen 48.3/69.1/75.5 (n=824) untrained 50.3/69.0/76.1 (n=348) all 48.9/69.0/75.7 MRR 0.5820
+  step 50 loss 2.110 1.425 t 4256s
+  step 100 loss 2.044 1.436 t 4723s
+ep2 loss 2.073 clip-clip 1.418 t 5098s peak 3.57GB
+ ep2 cos seen 48.2/69.4/75.8 (n=824) untrained 50.3/67.8/76.1 (n=348) all 48.8/68.9/75.9 MRR 0.5834
+ ep2 cen seen 48.4/69.9/76.0 (n=824) untrained 50.9/67.8/77.0 (n=348) all 49.1/69.3/76.3 MRR 0.5848
+ ep2 dc  seen 49.6/69.7/76.5 (n=824) untrained 50.6/69.5/76.1 (n=348) all 49.9/69.6/76.4 MRR 0.5909
+  step 50 loss 2.023 1.377 t 5873s
+  step 100 loss 1.960 1.402 t 6343s
+ep3 loss 2.012 clip-clip 1.365 t 6716s peak 3.57GB
+ ep3 cos seen 49.0/69.9/76.2 (n=824) untrained 51.1/68.1/76.1 (n=348) all 49.7/69.4/76.2 MRR 0.5889
+ ep3 cen seen 48.8/70.5/76.0 (n=824) untrained 51.1/68.1/76.7 (n=348) all 49.5/69.8/76.2 MRR 0.5882
+ ep3 dc  seen 49.6/70.0/76.9 (n=824) untrained 51.1/69.8/76.1 (n=348) all 50.1/70.0/76.7 MRR 0.5929
+  step 50 loss 2.045 1.360 t 7489s
+  step 100 loss 1.951 1.318 t 7960s
+ep4 loss 1.989 clip-clip 1.341 t 8336s peak 3.57GB
+ ep4 cos seen 49.0/70.0/76.2 (n=824) untrained 51.1/68.1/76.1 (n=348) all 49.7/69.5/76.2 MRR 0.5892
+ ep4 cen seen 48.9/70.6/76.0 (n=824) untrained 51.1/68.1/76.7 (n=348) all 49.6/69.9/76.2 MRR 0.5889
+ ep4 dc  seen 49.8/70.0/77.1 (n=824) untrained 51.1/69.8/76.1 (n=348) all 50.2/70.0/76.8 MRR 0.5936
+FINISHED d1

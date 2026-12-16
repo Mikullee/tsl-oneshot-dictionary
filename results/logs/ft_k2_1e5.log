@@ -1,0 +1,30 @@
+<All keys matched successfully>
+base cos seen 41.1/63.1/69.7 (n=824) untrained 47.1/66.1/71.3 (n=348) MRR 0.515 0.555
+base cen seen 41.1/63.6/70.1 (n=824) untrained 46.8/66.1/71.8 (n=348) MRR 0.516 0.555
+encode 28s; shuffled-label top10 1.1%
+vs first-stage vectors cos min/median 0.9999776482582092 0.9999997615814209
+ep0 loss 2.951 t 235s peak 2.27GB
+ ep0 cos seen 41.5/64.3/70.4 (n=824) untrained 48.0/65.8/72.1 (n=348) MRR 0.521 0.561
+ ep0 cen seen 41.9/64.3/70.8 (n=824) untrained 47.1/66.1/73.0 (n=348) MRR 0.522 0.557
+ep1 loss 2.865 t 475s peak 2.27GB
+ ep1 cos seen 42.7/65.0/71.1 (n=824) untrained 48.3/66.7/72.7 (n=348) MRR 0.531 0.565
+ ep1 cen seen 42.7/65.5/71.1 (n=824) untrained 48.0/66.4/73.3 (n=348) MRR 0.532 0.565
+ep2 loss 2.834 t 715s peak 2.27GB
+ ep2 cos seen 43.6/65.8/71.2 (n=824) untrained 48.3/67.0/73.3 (n=348) MRR 0.539 0.567
+ ep2 cen seen 43.6/66.0/71.7 (n=824) untrained 48.6/67.0/73.6 (n=348) MRR 0.540 0.569
+ep3 loss 2.795 t 955s peak 2.27GB
+ ep3 cos seen 43.7/66.4/72.1 (n=824) untrained 48.6/66.7/73.6 (n=348) MRR 0.542 0.568
+ ep3 cen seen 43.6/66.3/72.0 (n=824) untrained 48.6/67.0/74.1 (n=348) MRR 0.542 0.569
+ep4 loss 2.785 t 1194s peak 2.27GB
+ ep4 cos seen 44.2/66.6/72.3 (n=824) untrained 48.6/66.7/73.9 (n=348) MRR 0.545 0.568
+ ep4 cen seen 43.9/66.5/72.1 (n=824) untrained 48.9/67.0/74.1 (n=348) MRR 0.545 0.571
+ep5 loss 2.796 t 1434s peak 2.27GB
+ ep5 cos seen 44.2/66.6/72.5 (n=824) untrained 48.6/66.7/73.9 (n=348) MRR 0.545 0.568
+ ep5 cen seen 43.9/66.5/72.1 (n=824) untrained 48.9/66.7/74.1 (n=348) MRR 0.545 0.571
+ mix0.25 cos seen 41.4/64.2/70.4 (n=824) untrained 47.7/65.8/72.1 (n=348) MRR 0.520 0.559
+ mix0.25 cen seen 41.9/64.3/70.8 (n=824) untrained 47.1/66.1/72.7 (n=348) MRR 0.522 0.557
+ mix0.5 cos seen 42.4/64.7/70.9 (n=824) untrained 48.3/66.1/72.7 (n=348) MRR 0.528 0.564
+ mix0.5 cen seen 42.4/65.2/71.0 (n=824) untrained 48.0/66.1/73.3 (n=348) MRR 0.529 0.564
+ mix0.75 cos seen 43.4/65.7/71.1 (n=824) untrained 48.0/66.7/73.0 (n=348) MRR 0.537 0.564
+ mix0.75 cen seen 43.1/65.8/71.6 (n=824) untrained 48.3/67.0/73.6 (n=348) MRR 0.537 0.567
+FINISHED k2_1e5

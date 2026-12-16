@@ -1,0 +1,27 @@
+<All keys matched successfully>
+base cos seen 41.1/63.1/69.7 (n=824) untrained 47.1/66.1/71.3 (n=348) MRR 0.515 0.555
+base cen seen 41.1/63.6/70.1 (n=824) untrained 46.8/66.1/71.8 (n=348) MRR 0.516 0.555
+encode 28s; shuffled-label top10 1.1%
+vs first-stage vectors cos min/median 0.9999776482582092 0.9999997615814209
+ep0 loss 1.689 t 421s peak 2.48GB
+ ep0 cos seen 44.7/66.4/71.6 (n=824) untrained 48.9/67.5/73.9 (n=348) MRR 0.547 0.571
+ ep0 cen seen 44.2/66.6/71.5 (n=824) untrained 48.9/67.2/74.1 (n=348) MRR 0.546 0.572
+ep1 loss 1.568 t 933s peak 2.54GB
+ ep1 cos seen 47.3/69.1/74.8 (n=824) untrained 50.3/67.8/75.0 (n=348) MRR 0.574 0.583
+ ep1 cen seen 47.2/68.9/74.8 (n=824) untrained 50.3/67.8/74.7 (n=348) MRR 0.573 0.585
+ep2 loss 1.489 t 1420s peak 2.54GB
+ ep2 cos seen 48.7/70.0/76.0 (n=824) untrained 50.3/68.1/76.4 (n=348) MRR 0.585 0.587
+ ep2 cen seen 48.8/70.0/76.2 (n=824) untrained 50.6/67.8/76.7 (n=348) MRR 0.586 0.588
+ep3 loss 1.455 t 1870s peak 2.54GB
+ ep3 cos seen 49.4/70.4/76.3 (n=824) untrained 50.6/68.4/76.4 (n=348) MRR 0.591 0.588
+ ep3 cen seen 49.4/70.8/76.5 (n=824) untrained 50.6/68.1/76.7 (n=348) MRR 0.591 0.589
+ep4 loss 1.441 t 2533s peak 2.54GB
+ ep4 cos seen 49.4/70.5/76.5 (n=824) untrained 50.6/68.4/76.4 (n=348) MRR 0.592 0.589
+ ep4 cen seen 49.4/70.8/76.5 (n=824) untrained 50.6/68.1/76.7 (n=348) MRR 0.591 0.589
+ mix0.25 cos seen 43.6/65.8/71.2 (n=824) untrained 48.3/66.7/73.3 (n=348) MRR 0.538 0.566
+ mix0.25 cen seen 43.3/65.5/71.2 (n=824) untrained 48.6/66.7/73.6 (n=348) MRR 0.537 0.569
+ mix0.5 cos seen 45.8/67.8/72.8 (n=824) untrained 49.1/67.5/74.1 (n=348) MRR 0.560 0.575
+ mix0.5 cen seen 45.6/68.0/73.2 (n=824) untrained 49.4/67.8/75.0 (n=348) MRR 0.559 0.578
+ mix0.75 cos seen 47.7/69.2/75.2 (n=824) untrained 50.3/67.8/75.6 (n=348) MRR 0.577 0.584
+ mix0.75 cen seen 47.5/69.2/75.1 (n=824) untrained 50.6/67.8/75.0 (n=348) MRR 0.575 0.587
+FINISHED kf_t1

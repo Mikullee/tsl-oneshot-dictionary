@@ -29,3 +29,10 @@ ep3 loss 0.974 clip-clip 0.815 t 9636s peak 2.96GB
  ep3 cos seen 66.4/85.4/89.3 (n=824) untrained 56.6/77.6/82.5 (n=348) all 63.5/83.1/87.3 MRR 0.7223
  ep3 cen seen 66.5/85.3/89.1 (n=824) untrained 56.6/77.6/82.5 (n=348) all 63.6/83.0/87.1 MRR 0.7229
  ep3 dc  seen 66.5/85.1/88.8 (n=824) untrained 56.6/77.6/82.2 (n=348) all 63.6/82.8/86.9 MRR 0.7225
+  step 50 loss 0.964 0.777 t 10670s
+  step 100 loss 0.852 0.708 t 11401s
+ep4 loss 0.909 clip-clip 0.748 t 11983s peak 2.96GB
+ ep4 cos seen 66.5/85.4/89.3 (n=824) untrained 56.6/77.6/82.5 (n=348) all 63.6/83.1/87.3 MRR 0.7228
+ ep4 cen seen 66.5/85.4/89.1 (n=824) untrained 56.6/77.9/82.5 (n=348) all 63.6/83.2/87.1 MRR 0.7226
+ ep4 dc  seen 66.6/85.2/89.0 (n=824) untrained 56.6/77.6/82.2 (n=348) all 63.7/82.9/86.9 MRR 0.7234
+FINISHED d6

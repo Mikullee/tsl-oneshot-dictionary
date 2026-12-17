@@ -75,6 +75,44 @@
 - 訓練、驗證、測試**依人分開**，同一個人不會跨組。
 - 編碼器是他人預訓練並公開的 **Logos**，本專案做的是**微調**。
 
+## 用到的字典與模型
+
+| 用途 | 使用的資源 | 說明 |
+|---|---|---|
+| **當字典** | [中正大學台灣手語線上辭典](https://twtsl.ccu.edu.tw/) | 這是**示範影片資料，不是模型**。選 1,000 詞、1,251 支影片，每種打法 1 支 |
+| **把影片轉成向量** | [Logos](https://github.com/ai-forever/Logos)（MViTv2-S） | 用俄羅斯、土耳其、美國手語預訓練的影像模型；本專案用台灣手語微調後 8 層。字典影片和使用者影片都用同一個模型轉換 |
+| 找出人的位置（輔助） | [DWPose](https://github.com/IDEA-Research/DWPose) | 只用來裁切畫面，不參與比對 |
+
+原始 Logos 權重請從官方專案下載；微調後的權重沒有提供，原因見 [NOTICE.md](NOTICE.md)。
+
+## 和原本做法的差別
+
+原本的網站辨識 42 類固定句型，用骨架資料訓練分類器；本專案改成用影像向量查字典。
+
+| | 原本的網站（Knee42） | 本專案 |
+|---|---|---|
+| 做法 | 分類：從固定的 42 類裡選一個 | 檢索：和字典影片比對，列出最像的 |
+| 能辨識的範圍 | 42 類固定句型 | 1,000 個單詞 |
+| 看什麼 | MediaPipe 抓出的骨架座標 | 裁切後的影像畫面 |
+| 模型 | 以骨架訓練的 Transformer 分類器 | 微調後的 Logos 影像編碼器 |
+| 新增一個詞 | 要收集多人影片並重新訓練 | 放入 1 支示範影片、算出向量即可 |
+| 輸出 | 最可能的句型 | 最像的前 10 個詞，讓使用者挑選 |
+| 較適合 | 範圍固定、要直接給答案 | 詞彙量大、常要加詞的反查字典 |
+
+兩者的題目和範圍不同，**準確率不能直接比較**。本專案目前只處理單詞，不處理整句。
+
+### 同樣是查字典，換模型差多少
+
+最早也試過用骨架模型查字典。以下都用完整中正辭典（3,478 支），而且都還沒用台灣手語訓練：
+
+| 做法 | 考題 | Top-10 |
+|---|---|---|
+| MediaPipe 骨架＋根特 PoseFormer（最早的方案） | Knee42，11 詞 | 10.9% |
+| DWPose 骨架＋根特 PoseFormer | 第一階段測試詞 | 16～33% |
+| **以 Logos 影像模型為主**（融合少量骨架分數） | 文化部語料庫，305 詞 | **67%** |
+
+各列考題不完全相同，只能看出大致差距。之後把字典縮成 1,000 詞並微調，才有上面的成績，細節見[第一階段可行性報告](docs/第一階段可行性報告.md)。
+
 ## 內容
 
 | 位置 | 說明 |
@@ -86,6 +124,33 @@
 | [data/vocab1000.json](data/vocab1000.json) | 1,000 詞詞表與對應的示範影片編號 |
 | `tools/` | 切片、分組、微調、測試、輪流考的程式 |
 | [NOTICE.md](NOTICE.md) | 資料與模型的出處、授權、使用限制 |
+
+## 參考論文
+
+**本專案使用的模型**
+1. Ovodov, I., Surovtsev, P., Kvanchiani, K., Kapitanov, A., & Nagaev, A. (2025). *Logos as a Well-Tempered Pre-train for Sign Language Recognition*. EMNLP 2025, 24340–24353. [論文](https://aclanthology.org/2025.emnlp-main.1238/)
+2. Li, Y., et al. (2021). *MViTv2: Improved Multiscale Vision Transformers for Classification and Detection*. [arXiv:2112.01526](https://arxiv.org/abs/2112.01526)（Logos 的模型架構）
+3. Yang, Z., Zeng, A., Yuan, C., & Li, Y. (2023). *Effective Whole-body Pose Estimation with Two-stages Distillation*. [arXiv:2307.15880](https://arxiv.org/abs/2307.15880)（DWPose）
+
+**One-shot 與手語字典檢索**
+
+4. Vandendriessche, T., De Coster, M., Lejon, A., & Dambre, J. (2025). *Representing Signs as Signs: One-Shot ISLR to Facilitate Functional Sign Language Technologies*. [arXiv:2502.20171](https://arxiv.org/abs/2502.20171)
+5. Vandendriessche, T., et al. (2026). *Scalable Video-Based Search in the VGT Dictionary*. EAMT 2026. [論文](https://aclanthology.org/2026.eamt-2.15/)
+6. Desai, A., et al. (2023). *ASL Citizen: A Community-Sourced Dataset for Advancing Isolated Sign Language Recognition*. [arXiv:2304.05934](https://arxiv.org/abs/2304.05934)
+7. Sarkar, U., Rakesh, V. K., Chattopadhyay, B., & Samanta, T. (2026). *Studies on Sign Language Retrieval in Low-Resource Dictionary Settings*. [arXiv:2611.16621](https://arxiv.org/abs/2611.16621)
+8. Momeni, L., et al. (2020). *Watch, read and lookup: learning to spot signs from multiple supervisors*. [arXiv:2010.04002](https://arxiv.org/abs/2010.04002)
+9. Varol, G., et al. (2022). *Scaling up sign spotting through sign language dictionaries*. [arXiv:2205.04152](https://arxiv.org/abs/2205.04152)
+
+**台灣手語辨識**
+
+10. 楊鎮維（2020）。《雙流膨脹卷積網路之台灣手語單字辨識》。國立臺灣大學。[論文](https://tdr.lib.ntu.edu.tw/jspui/handle/123456789/68838)
+11. 曾奇鈞（2025）。《基於時空圖卷積網路與深度影像之台灣手語辨識與機械手臂手勢控制介面》。國立臺灣大學。[論文](https://tdr.lib.ntu.edu.tw/jspui/handle/123456789/98761)
+
+**資料來源**
+- 字典：蔡素娟等(2026)。中正大學手語語言學台灣研究中心。
+- 語料：張榮興(主編)(2025)。《臺灣手語語料庫》。臺北:中華民國文化部。（僅限非商業研究）
+
+各研究和本專案的關係見[完整報告](docs/完整報告.md)第 9 節。
 
 ## 沒有放進來的東西
 

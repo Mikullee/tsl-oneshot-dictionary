@@ -1,0 +1,19 @@
+## all: clips 8077 words 991 signers 25
+  top1: original 43.7 (same scoring 43.7) -> tuned 70.5 [67.6,73.0]  change +26.8 [+24.4,+29.1]
+  top5: original 64.3 (same scoring 64.3) -> tuned 88.4 [86.2,90.1]  change +24.1 [+21.2,+27.0]
+  top10: original 70.6 (same scoring 70.6) -> tuned 91.1 [89.3,92.5]  change +20.5 [+17.7,+23.2]
+## trained words: clips 7446 words 607 signers 25
+  top1: original 43.5 (same scoring 43.5) -> tuned 72.0 [68.9,74.4]  change +28.5 [+26.1,+30.9]
+  top5: original 64.3 (same scoring 64.3) -> tuned 89.8 [87.7,91.5]  change +25.6 [+22.7,+28.6]
+  top10: original 70.6 (same scoring 70.6) -> tuned 92.3 [90.6,93.6]  change +21.7 [+18.9,+24.4]
+## untrained words: clips 631 words 397 signers 25
+  top1: original 46.4 (same scoring 46.4) -> tuned 53.4 [47.2,60.1]  change +7.0 [+3.5,+11.3]
+  top5: original 64.0 (same scoring 64.0) -> tuned 71.3 [65.3,77.3]  change +7.3 [+3.4,+10.3]
+  top10: original 70.0 (same scoring 70.0) -> tuned 76.4 [70.3,82.2]  change +6.3 [+1.8,+10.3]
+fold 0 1698 top10 69.7 -> 91.9
+fold 1 1243 top10 65.3 -> 88.7
+fold 2 1670 top10 76.2 -> 93.3
+fold 3 1694 top10 75.7 -> 93.6
+fold 4 1772 top10 64.8 -> 87.4
+signers improved 25 of 25 min/max change 13.9 35.4
+per-word mean top10 [71.72850857 83.74618683]

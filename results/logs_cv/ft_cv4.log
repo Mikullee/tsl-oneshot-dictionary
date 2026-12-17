@@ -1,0 +1,36 @@
+{'k': 8, 'lr': 0.00015, 'ep': 5, 'T': 0.1, 'xw': 0.5, 'dc': 0, 'evalon': 'test', 'gb': 5.0, 'seed': 0, 'frac': 1.0}
+extra clips 4758 words 784
+prepared 1251 5248 4758 in 90s
+<All keys matched successfully>
+base cos seen 39.1/58.9/65.1 (n=1594) untrained 40.4/56.2/62.4 (n=178) all 39.2/58.6/64.8 MRR 0.4839
+base cen seen 39.0/59.0/65.4 (n=1594) untrained 39.3/56.7/62.9 (n=178) all 39.0/58.8/65.2 MRR 0.4833
+base dc  seen 40.9/61.4/66.3 (n=1594) untrained 41.0/56.2/64.0 (n=178) all 40.9/60.9/66.1 MRR 0.4995
+  step 50 loss 2.000 1.317 t 1342s
+  step 100 loss 1.487 1.101 t 2068s
+  step 150 loss 1.317 0.987 t 2792s
+  step 200 loss 1.115 0.861 t 3523s
+ep0 loss 1.444 clip-clip 1.049 t 3787s peak 2.95GB
+  step 50 loss 0.967 0.747 t 4512s
+  step 100 loss 0.952 0.806 t 5240s
+  step 150 loss 0.846 0.694 t 5968s
+  step 200 loss 0.790 0.657 t 6696s
+ep1 loss 0.886 clip-clip 0.715 t 6960s peak 2.95GB
+  step 50 loss 0.663 0.531 t 7690s
+  step 100 loss 0.695 0.564 t 8422s
+  step 150 loss 0.692 0.590 t 9150s
+  step 200 loss 0.719 0.575 t 9900s
+ep2 loss 0.694 clip-clip 0.565 t 10185s peak 2.96GB
+  step 50 loss 0.647 0.599 t 10978s
+  step 100 loss 0.580 0.503 t 11758s
+  step 150 loss 0.634 0.527 t 12529s
+  step 200 loss 0.647 0.534 t 13279s
+ep3 loss 0.625 clip-clip 0.530 t 13548s peak 2.96GB
+  step 50 loss 0.568 0.534 t 14310s
+  step 100 loss 0.562 0.522 t 15062s
+  step 150 loss 0.584 0.517 t 15810s
+  step 200 loss 0.618 0.477 t 16538s
+ep4 loss 0.586 clip-clip 0.522 t 16805s peak 2.96GB
+ ep4 cos seen 66.6/85.2/88.8 (n=1594) untrained 47.2/68.5/75.3 (n=178) all 64.7/83.5/87.4 MRR 0.7308
+ ep4 cen seen 66.8/85.1/88.8 (n=1594) untrained 47.2/68.5/74.7 (n=178) all 64.8/83.5/87.4 MRR 0.7319
+ ep4 dc  seen 66.6/85.2/88.7 (n=1594) untrained 47.8/68.5/74.2 (n=178) all 64.7/83.5/87.2 MRR 0.7312
+FINISHED cv4

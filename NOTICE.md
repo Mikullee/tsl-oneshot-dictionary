@@ -13,7 +13,7 @@
 
 | 項目 | 出處 | 授權 |
 |---|---|---|
-| Logos 編碼器（預訓練權重，需自行下載） | Ovodov 等 (2025)，EMNLP 2025，頁 24351–24364。<https://aclanthology.org/2025.emnlp-main.1238/> | Apache-2.0 |
+| Logos 編碼器（預訓練權重，需自行下載） | Ovodov 等 (2025)，EMNLP 2025，頁 24340–24353。<https://aclanthology.org/2025.emnlp-main.1238/> | Apache-2.0 |
 | `tools/mvit.py`、`tools/embed3d.py` | 改自 OpenMMLab 的 MViT 實作（Copyright (c) OpenMMLab） | Apache-2.0 |
 | DWPose 與 `easy_dwpose` 套件（需自行安裝） | 用於找出人的位置 | 依原專案規定 |
 

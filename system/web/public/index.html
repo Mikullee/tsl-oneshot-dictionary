@@ -11,7 +11,7 @@
 <body>
 <a class="skip" href="#main">跳到主要內容</a>
 <header class="top">
-  <a class="brand" href="#recognize"><span class="logo" aria-hidden="true">手</span><span>台灣手語反查字典</span></a>
+  <a class="brand" href="#recognize"><span class="logo" aria-hidden="true">手</span><span class="brand-name">台灣手語反查字典</span></a>
   <nav class="nav" aria-label="主選單">
     <a href="#recognize">手語辨識</a>
     <a href="#words">詞表與示範</a>
@@ -33,10 +33,16 @@
     <div class="stage" id="stage">
       <video id="preview" playsinline muted hidden></video>
       <canvas id="overlay" aria-hidden="true" hidden></canvas>
-      <span class="badge" id="badge" hidden role="status" aria-live="polite"></span>
+      <span class="badge" id="badge" hidden></span>
+      <div class="hud" id="hud" hidden aria-hidden="true"><span class="hud-state" id="hudState"></span><strong class="hud-word" id="hudWord"></strong></div>
       <button type="button" class="empty" id="empty">
-        <strong id="emptyTitle">點擊開啟攝影機</strong>
-        <span id="emptySub">畫面只用來辨識，不會存檔</span>
+        <strong id="emptyTitle">開啟攝影機</strong>
+        <ol class="steps" id="emptySteps">
+          <li><b>雙手放下</b>停 1 秒</li>
+          <li><b>比一個詞</b>最長 5 秒</li>
+          <li><b>手放回原位</b>列出最像的 10 個詞</li>
+        </ol>
+        <span id="emptySub">上半身和雙手入鏡。畫面只用來辨識，不會存檔。</span>
       </button>
     </div>
     <aside class="panel">
@@ -82,13 +88,13 @@
 <!-- 詞表 -->
 <section class="page wide" id="words" aria-labelledby="t-words" hidden>
   <h1 id="t-words">詞表與示範影片</h1>
-  <p class="lead">先看示範，再按「比這個詞」練習。分級依離線測試的成績：考題影片中，正確答案排第 1 名或進前 10 名的次數。</p>
+  <p class="lead">點一個詞看示範，再按「比這個詞」練習。顏色是離線測試的辨識程度，建議先從「好認」的詞開始。</p>
   <div class="tools">
     <input type="search" id="search" placeholder="搜尋詞，例如：謝謝" aria-label="搜尋詞">
     <div class="chips" id="filters" role="group" aria-label="依辨識程度篩選"></div>
   </div>
   <p class="count" id="count" role="status"></p>
-  <ul class="grid" id="grid"></ul>
+  <ul class="tiles" id="grid"></ul>
 </section>
 
 <!-- 我的練習 -->
@@ -133,15 +139,16 @@
 </footer>
 
 <dialog id="demo" aria-labelledby="demoTitle">
-  <div class="dlg-head"><h2 id="demoTitle"></h2><button type="button" class="x" id="demoClose" aria-label="關閉">✕</button></div>
+  <div class="dlg-head"><h2 id="demoTitle"></h2><button type="button" class="x" id="demoClose" aria-label="關閉"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
   <div class="chips" id="demoTabs"></div>
   <video id="demoVideo" controls loop muted playsinline></video>
+  <p class="demo-meta" id="demoMeta"></p>
   <p class="src" id="demoSrc"></p>
   <button type="button" class="btn primary" id="demoTry">比這個詞</button>
 </dialog>
 
 <dialog id="login" aria-labelledby="loginTitle">
-  <div class="dlg-head"><h2 id="loginTitle">登入</h2><button type="button" class="x" id="loginClose" aria-label="關閉">✕</button></div>
+  <div class="dlg-head"><h2 id="loginTitle">登入</h2><button type="button" class="x" id="loginClose" aria-label="關閉"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
   <form id="loginForm">
     <label>帳號<input name="username" autocomplete="username" required pattern="[A-Za-z0-9_]{3,32}"></label>
     <label id="nameField" hidden>暱稱<input name="display_name" maxlength="32"></label>

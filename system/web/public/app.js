@@ -56,19 +56,30 @@ const note = (t, warn = false) => { $("#note").textContent = t; $("#note").class
 const status = (t, s = "idle") => { $("#status").textContent = t; $("#statusDot").dataset.state = s; };
 const setBadge = t => { $("#badge").hidden = false; $("#badge").textContent = t; };
 const press = (b, on) => b.setAttribute("aria-pressed", String(on));
+// 畫面上的大字狀態：比手語時眼睛看著畫面，不必轉頭看右邊
+const HUD = { CALIBRATING: ["雙手放下，停 1 秒", "wait"], IDLE: ["可以比了", "go"], SIGNING: ["比劃中", "rec"], ENDING: ["比劃中", "rec"], COOLDOWN: ["辨識中", "wait"] };
+let hudTimer = null, hudHold = 0;
+function hud(text, tone = "wait", word = "") {
+  if (!word && performance.now() < hudHold) return;
+  clearTimeout(hudTimer); $("#hud").hidden = !text; $("#hud").dataset.tone = tone;
+  $("#hudState").textContent = text; $("#hudWord").textContent = word; $("#hudWord").hidden = !word;
+  if (word) { hudHold = performance.now() + 2500; hudTimer = setTimeout(() => { hudHold = 0; }, 2500); }
+}
+const hudOff = () => { clearTimeout(hudTimer); hudHold = 0; $("#hud").hidden = true; };
 
 function render(top) {
   const list = $("#top10"); list.innerHTML = "";
   top.forEach((x, i) => {
     const li = el("li", [i ? "" : "first", target && target.id === x.word_id ? "is-target" : ""].join(" ").trim()), b = el("button");
     b.type = "button"; b.title = `看「${x.text}」的示範`;
-    b.append(el("span", "rk", i + 1), el("span", "wd", x.text), el("span", "pb", `${Math.round(x.prob * 100)}%`));
+    b.append(el("span", "rk", i + 1), el("span", "wd", x.text), el("span", "pb", x.prob >= 0.01 ? `${Math.round(x.prob * 100)}%` : ""));
     b.onclick = () => openDemo(x.word_id, x.videos[0]); li.append(b); list.append(li);
   });
   const a = top[0]; $("#best").textContent = a.text;
   if (a.prob < 0.5) $("#best").append(el("small", "", "（不太確定，請看下面 10 個）"));
   status(a.prob < 0.5 ? "不太確定" : "辨識完成", a.prob < 0.5 ? "warn" : "done");
-  if (target) { const r = top.findIndex(x => x.word_id === target.id) + 1; $("#targetRank").textContent = r ? `✓ 第 ${r} 名` : "✗ 不在前 10 名"; }
+  if (target) { const r = top.findIndex(x => x.word_id === target.id) + 1; $("#targetRank").textContent = r ? `排第 ${r} 名` : "不在前 10 名"; $("#targetRank").dataset.hit = r ? "1" : "0"; }
+  if (mode) hud(a.prob < 0.5 ? "不太確定" : "辨識結果", a.prob < 0.5 ? "warn" : "done", a.text);
 }
 function clearResult(t = "尚未辨識") { $("#top10").innerHTML = ""; $("#best").textContent = t; if (target) $("#targetRank").textContent = ""; }
 
@@ -84,8 +95,9 @@ async function openCamera() {
 }
 function setSource(s) {
   source = s; press($("#srcCam"), s === "cam"); press($("#srcFile"), s === "file"); $("#segRow").hidden = s !== "cam";
-  $("#emptyTitle").textContent = s === "cam" ? "點擊開啟攝影機" : "點擊選擇影片";
-  $("#emptySub").textContent = s === "cam" ? "畫面只用來辨識，不會存檔" : "一支影片只比一個詞，也可以把檔案拖曳到這裡";
+  $("#emptyTitle").textContent = s === "cam" ? "開啟攝影機" : "選擇影片";
+  $("#emptySteps").hidden = s !== "cam";
+  $("#emptySub").textContent = s === "cam" ? "上半身和雙手入鏡。畫面只用來辨識，不會存檔。" : "一支影片只比一個詞，也可以把檔案拖曳到這裡。";
 }
 function loadFile(f) {
   stopAll(); closeCamera(); setSource("file"); if (fileUrl) URL.revokeObjectURL(fileUrl);
@@ -108,7 +120,7 @@ async function flush(reset = false) {
     if (now - fpsAt > 4000) { const fps = cap.imgCount * 1000 / (now - fpsAt); cap.imgCount = 0; fpsAt = now; if (fps < 8) note(`電腦太忙，每秒只抓到 ${fps.toFixed(0)} 張畫面（建議 10 張以上），結果會變差。`, true); }
     if (d.calibrated) calibAt = Infinity;
     else if (now - calibAt > 7000) { calibAt = now; note("還沒抓到起始姿勢：兩隻手都放低（或放到畫面外），停住 1 秒。也可以改用手動切段。", true); }
-    status(STATE[d.state] || d.state, "active");
+    status(STATE[d.state] || d.state, "active"); hud(...(HUD[d.state] || ["", "wait"]));
     for (const s of d.results) {
       if (s.top.length) { render(s.top); note(s.reason === "timeout" ? "超過 5 秒自動切斷。比完請把手放回原位，再比下一個。" : "辨識完成，可以直接比下一個。", s.reason === "timeout"); refreshPracticeLater(); }
       else note(`這次沒辨識到：${s.message}。`, true);
@@ -120,12 +132,12 @@ function startManual() { mode = "manual"; recording = false; clearResult(); stat
 const segText = () => { $("#segBtn").textContent = recording ? "結束這個詞（空白鍵）" : "開始這個詞（空白鍵）"; };
 function toggleSeg() {
   if (mode !== "manual" || busy) return;
-  if (!recording) { cap.begin(); recording = true; clearResult("錄製中"); status("錄製中", "active"); note("錄製中：比完再按一次空白鍵。"); }
+  if (!recording) { cap.begin(); recording = true; clearResult("錄製中"); status("錄製中", "active"); hud("錄製中", "rec"); note("錄製中：比完再按一次空白鍵。"); }
   else { recording = false; whole(cap.end(), "manual"); }
   segText();
 }
 async function whole(frames, m) {
-  const id = run; busy = true; $("#segBtn").disabled = true; $("#best").textContent = "辨識中，請稍候…"; status("辨識中", "active");
+  const id = run; busy = true; $("#segBtn").disabled = true; $("#best").textContent = "辨識中，請稍候…"; status("辨識中", "active"); if (mode) hud("辨識中", "wait");
   try {
     const d = await api("/api/predict", { method: "POST", body: { frames, mode: m, target_id: target?.id ?? null } }); if (id !== run) return;
     if (d.top.length) { render(d.top); note("辨識完成。"); refreshPracticeLater(); }
@@ -140,7 +152,7 @@ async function startClip() {
   catch (e) { if (id === run) { stopAll(); note(e.message, true); } }
 }
 function stopAll() {
-  run++; clearInterval(timer); cap.collect = false; video.playbackRate = 1; mode = null; recording = false;
+  run++; clearInterval(timer); cap.collect = false; video.playbackRate = 1; mode = null; recording = false; hudOff();
   $("#segBtn").hidden = true; $("#startBtn").textContent = "開始辨識";
 }
 async function toggle() {
@@ -148,7 +160,9 @@ async function toggle() {
   if (busy) return;
   if (source === "cam" && !camStream && !(await openCamera())) return;
   if (source === "file" && !video.getAttribute("src")) { $("#fileInput").click(); return; }
+  const btn = $("#startBtn"); btn.disabled = true; btn.textContent = "載入中…"; note("第一次使用要下載骨架偵測模型（約 11MB），請稍候。");
   try { await cap.start(); } catch { note("骨架偵測載入失敗，請重新整理。", true); return; }
+  finally { btn.disabled = false; btn.textContent = "開始辨識"; }
   source === "cam" ? (segMode === "auto" ? startAuto() : startManual()) : startClip();
 }
 function setSeg(m) {
@@ -192,6 +206,8 @@ function play(v) {
 }
 function openDemo(id, key) {
   const w = byId.get(id); if (!w) return; demoId = id; $("#demoTitle").textContent = w.text;
+  $("#demoMeta").textContent = `${LEVEL[w.level]}・` + (w.test_count ? `離線測試 ${w.test_count} 次，第 1 名 ${w.test_top1} 次，進前 10 名 ${w.test_top10} 次` : (w.source === "custom" ? "管理員新增，尚未測試" : "測試資料不足"));
+  $("#demoMeta").dataset.level = w.level;
   const tabs = $("#demoTabs"); tabs.innerHTML = "";
   if (w.videos.length > 1) w.videos.forEach((v, i) => { const b = el("button", "chip", `打法 ${i + 1}：${v.label}`); b.type = "button"; b.dataset.k = v.key; b.onclick = () => play(v); tabs.append(b); });
   play(w.videos.find(v => v.key === key) || w.videos[0]);
@@ -213,7 +229,8 @@ function drawFilters() {
   const levels = Object.keys(LEVEL).filter(k => words.some(w => w.level === k));
   for (const k of [...levels, "all"]) {
     const n = k === "all" ? words.length : words.filter(w => w.level === k).length;
-    const b = el("button", "chip", `${k === "all" ? "全部" : LEVEL[k]} ${n}`); b.type = "button"; press(b, k === filter);
+    const b = el("button", `chip lv-${k}`); b.type = "button"; press(b, k === filter);
+    if (k !== "all") b.append(el("span", "dot", "")); b.append(`${k === "all" ? "全部" : LEVEL[k]} ${n}`);
     b.onclick = () => { filter = k; $("#search").value = ""; drawFilters(); drawWords(); }; f.append(b);
   }
 }
@@ -222,11 +239,9 @@ function drawWords() {
   g.innerHTML = ""; $("#count").textContent = `${list.length} 個詞${q ? "（搜尋全部）" : ""}`;
   const frag = document.createDocumentFragment();
   for (const w of list) {
-    const li = el("li", "card word"), bt = el("div", "bt"), a = el("button", "btn small ghost", "看示範"), b = el("button", "btn small primary", "比這個詞");
-    a.type = b.type = "button"; a.onclick = () => openDemo(w.id); b.onclick = () => practice(w.id); bt.append(a, b);
-    li.append(el("strong", "", w.text), el("span", `lv ${w.level}`, LEVEL[w.level]),
-      el("span", "st", w.test_count ? `測試 ${w.test_count} 次：第 1 名 ${w.test_top1} 次，前 10 名 ${w.test_top10} 次` : (w.source === "custom" ? "管理員新增，尚未測試" : "沒有測試資料")), bt);
-    frag.append(li);
+    const li = el("li"), b = el("button", `tile lv-${w.level}`); b.type = "button";
+    b.append(el("span", "dot", ""), el("span", "tw", w.text)); b.title = `${w.text}：${LEVEL[w.level]}，點一下看示範`;
+    b.onclick = () => openDemo(w.id); li.append(b); frag.append(li);
   }
   g.append(frag);
 }

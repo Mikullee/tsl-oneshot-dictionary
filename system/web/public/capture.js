@@ -76,8 +76,9 @@ export class Capture {
       for (const [a, b] of edges) { this.ctx.moveTo(ox + pts[a][0] * w, oy + pts[a][1] * h); this.ctx.lineTo(ox + pts[b][0] * w, oy + pts[b][1] * h); }
       this.ctx.stroke();
     };
-    if (pose) lines(pose.landmarks, POSE, "rgba(255,180,84,.85)", 3);
-    for (const x of hands) lines(x.landmarks, HAND, "rgba(79,216,232,.9)", 2.5);
+    const css = getComputedStyle(document.documentElement), col = (n, d) => css.getPropertyValue(n).trim() || d;
+    if (pose) lines(pose.landmarks, POSE, col("--skel-pose", "rgba(255,180,84,.85)"), 3);
+    for (const x of hands) lines(x.landmarks, HAND, col("--skel-hand", "rgba(79,216,232,.9)"), 2.5);
   }
 }
 

@@ -1,6 +1,6 @@
 """台灣手語反查字典 API（FastAPI）。
 
-辨識：POST /api/stream（即時、自動切段）、POST /api/predict（手動切段、上傳影片）
+辨識：POST /api/segment（即時：瀏覽器切段後陸續上傳）、POST /api/predict（手動切段、上傳影片）、POST /api/stream（舊版即時，伺服器切段）
 詞彙：GET /api/words、GET /api/videos/{key}
 帳號：POST /api/auth/register|login|logout、GET /api/auth/me
 練習：GET /api/me/practice
@@ -199,6 +199,50 @@ def stream(body: StreamIn, request: Request, user=Depends(current_user)):
                                     **recognize(seg, "auto", user, body.target_id)))
         seg = s["seg"]
         return dict(ok=True, calibrated=seg.ready, state=seg.state, results=results)
+
+
+class SegmentIn(BaseModel):
+    session: str = Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")
+    seg: int = Field(ge=0)
+    frames: list = []
+    end: bool = False
+    end_t: float | None = None
+    reason: str = Field(default="hands_down", pattern=r"^(hands_down|timeout)$")
+    target_id: int | None = None
+
+
+SEGMENT_FRAMES = 240     # 一段最多收的格數（5 秒、每秒 30 格，再留一點餘裕）
+
+
+@app.post("/api/segment")
+def segment(body: SegmentIn, request: Request, user=Depends(current_user)):
+    """瀏覽器自己切段，比劃時陸續送來畫面；end=True 時辨識這一段。"""
+    limiter.check(("segment", client_ip(request)), 20, 1)
+    now = time.time()
+    with sessions_lock:
+        for k in [k for k, v in sessions.items() if v["seen"] < now - SESSION_IDLE]:
+            sessions.pop(k)
+        s = sessions.get(body.session)
+        if s is None:
+            if len(sessions) >= MAX_SESSIONS:
+                raise HTTPException(503, "目前使用人數太多，請稍後再試")
+            s = sessions[body.session] = dict(seg_id=-1, items=[], last=None, lock=threading.Lock())
+        s["seen"] = now
+    with s["lock"]:
+        if s.get("seg_id") != body.seg:
+            s.update(seg_id=body.seg, items=[])
+        items, _ = parse(body.frames)          # 同一段的幾批可能同時送到，最後再依時間排序
+        s["items"].extend(items)
+        if len(s["items"]) > SEGMENT_FRAMES:
+            s["items"] = s["items"][-SEGMENT_FRAMES:]
+        if not body.end:
+            return dict(ok=True, received=len(s["items"]))
+        seg = sorted((x for x in s["items"] if body.end_t is None or x["t"] < body.end_t), key=lambda x: x["t"])
+        s["items"] = []
+    if len(seg) < 4:
+        return dict(ok=True, result=dict(index=body.seg, reason=body.reason, seconds=0, top=[], message="這段太短"))
+    return dict(ok=True, result=dict(index=body.seg, reason=body.reason, seconds=round(seg[-1]["t"] - seg[0]["t"], 2),
+                                     **recognize(seg, "auto", user, body.target_id)))
 
 
 class PredictIn(BaseModel):

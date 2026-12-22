@@ -1,11 +1,12 @@
 import { Capture, analyzeFile, loadModels } from "./capture.js";
+import { Segmenter, measure, MAX_SEGMENT } from "./segmenter.js";
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const FLUSH_MS = 400;
+const BATCH = 5;          // 比劃時每收到 5 張畫面（約 0.33 秒）就先上傳
+const SHOULDER_PX = 80;  // 上傳的畫面縮到肩寬約 80 像素（模型只看肩膀周圍、縮成 224×224）
 const LEVEL = { best: "好認", good: "大多認得到", likely: "可能好認（考題少）", hard: "較難", few: "考題太少", new: "新增的詞" };
-const STATE = { CALIBRATING: "校準中：雙手放下，別動", IDLE: "待命，可以開始比", SIGNING: "比劃中", ENDING: "確認結束中…", COOLDOWN: "請稍等" };
-const READY = "雙手放下停 1 秒，比一個詞，再把手放回原位，就會列出最像的 10 個詞。";
+const READY = "雙手放在腿上或畫面外停 1 秒，比一個詞，再把手放回原位，就會列出最像的 10 個詞。";
 
 let me = null, words = [], byId = new Map(), byText = new Map();
 
@@ -48,22 +49,25 @@ $("#logoutBtn").onclick = async () => { await api("/api/auth/logout", { method: 
 // ── 辨識 ──
 const video = $("#preview"), stage = $("#stage");
 let badgeKey = "";
-const cap = new Capture(video, { canvas: $("#overlay"), onDetect: (n, p) => { const k = `${n}${p}`; if (k === badgeKey) return; badgeKey = k; setBadge(`${n ? `偵測到 ${n} 隻手` : "未偵測到手"}・${p ? "雙肩 ✓" : "雙肩 —"}`); } });
+const cap = new Capture(video, { canvas: $("#overlay"), onFrame: f => autoFrame(f), onDetect: (n, p) => { const k = `${n}${p}`; if (k === badgeKey) return; badgeKey = k; setBadge(`${n ? `偵測到 ${n} 隻手` : "未偵測到手"}・${p ? "雙肩 ✓" : "雙肩 —"}`); } });
 let camStream = null, fileUrl = null, source = "cam", segMode = "auto", mode = null; // mode: null | auto | manual | clip
-let session = "", timer = null, sending = false, busy = false, recording = false, run = 0, calibAt = 0, fpsAt = 0, target = null;
+let session = "", busy = false, recording = false, run = 0, target = null;
+// 自動切段（在瀏覽器裡判斷）
+let seg = null, segN = 0, segStart = 0, queue = [], pending = 0, autoAt = 0, noShoulder = 0, hudKey = "", stateKey = "", fpsN = 0, fpsAt = 0;
 
 const note = (t, warn = false) => { $("#note").textContent = t; $("#note").classList.toggle("warn", warn); };
 const status = (t, s = "idle") => { $("#status").textContent = t; $("#statusDot").dataset.state = s; };
 const setBadge = t => { $("#badge").hidden = false; $("#badge").textContent = t; };
 const press = (b, on) => b.setAttribute("aria-pressed", String(on));
 // 畫面上的大字狀態：比手語時眼睛看著畫面，不必轉頭看右邊
-const HUD = { CALIBRATING: ["雙手放下，停 1 秒", "wait"], IDLE: ["可以比了", "go"], SIGNING: ["比劃中", "rec"], ENDING: ["比劃中", "rec"], COOLDOWN: ["辨識中", "wait"] };
 let hudTimer = null, hudHold = 0;
 function hud(text, tone = "wait", word = "") {
-  if (!word && performance.now() < hudHold) return;
+  if (!word && tone !== "rec" && performance.now() < hudHold) return false;
   clearTimeout(hudTimer); $("#hud").hidden = !text; $("#hud").dataset.tone = tone;
   $("#hudState").textContent = text; $("#hudWord").textContent = word; $("#hudWord").hidden = !word;
-  if (word) { hudHold = performance.now() + 2500; hudTimer = setTimeout(() => { hudHold = 0; }, 2500); }
+  if (word) { hudHold = performance.now() + 2500; hudTimer = setTimeout(() => { hudHold = 0; }, 2500); hudKey = ""; }
+  else if (tone === "rec") hudHold = 0;
+  return true;
 }
 const hudOff = () => { clearTimeout(hudTimer); hudHold = 0; $("#hud").hidden = true; };
 
@@ -89,7 +93,8 @@ async function openCamera() {
   stopAll(); closeCamera(); video.removeAttribute("src"); video.controls = false;
   try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }); }
   catch (e) { note(e.name === "NotAllowedError" ? "瀏覽器沒有開放攝影機，請在網址列旁允許使用。" : "無法開啟攝影機，請確認沒有被其他程式佔用。", true); showVideo(false); return false; }
-  video.srcObject = camStream; stage.classList.add("mirror"); showVideo(true); await video.play();
+  video.srcObject = camStream; stage.classList.add("mirror"); showVideo(true);
+  await Promise.race([video.play().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);  // 少數瀏覽器 play() 不會回應，最多等 3 秒
   cap.start().catch(() => note("骨架偵測載入失敗，請重新整理。", true));
   note("攝影機已開啟。上半身和雙手都要入鏡，再按「開始辨識」。"); return true;
 }
@@ -105,28 +110,77 @@ function loadFile(f) {
 }
 
 function startAuto() {
-  mode = "auto"; session = crypto.randomUUID().replaceAll("-", ""); calibAt = fpsAt = performance.now(); cap.imgCount = 0;
-  cap.begin(); clearResult("等待動作"); status("校準中", "active"); $("#startBtn").textContent = "停止辨識"; note(READY);
-  flush(true); timer = setInterval(flush, FLUSH_MS);
+  mode = "auto"; session = crypto.randomUUID().replaceAll("-", ""); seg = new Segmenter(); segN = 0; queue = []; parts = []; pending = 0;
+  autoAt = performance.now(); noShoulder = 0; hudKey = stateKey = ""; fpsN = 0; fpsAt = autoAt; cap.imgW = 640;
+  cap.begin(false, true); clearResult("等待動作"); status("校準中", "active"); $("#startBtn").textContent = "停止辨識"; note(READY);
+  hud("雙手放下，停 1 秒", "wait");
 }
-async function flush(reset = false) {
-  if (sending || mode !== "auto") return;
-  const frames = cap.take(); if (!frames.length && reset !== true) return;
-  const id = run; sending = true;
-  try {
-    const d = await api("/api/stream", { method: "POST", body: { session, reset: reset === true, frames, target_id: target?.id ?? null } });
-    if (mode !== "auto" || id !== run) return;
-    const now = performance.now();
-    if (now - fpsAt > 4000) { const fps = cap.imgCount * 1000 / (now - fpsAt); cap.imgCount = 0; fpsAt = now; if (fps < 8) note(`電腦太忙，每秒只抓到 ${fps.toFixed(0)} 張畫面（建議 10 張以上），結果會變差。`, true); }
-    if (d.calibrated) calibAt = Infinity;
-    else if (now - calibAt > 7000) { calibAt = now; note("還沒抓到起始姿勢：兩隻手都放低（或放到畫面外），停住 1 秒。也可以改用手動切段。", true); }
-    status(STATE[d.state] || d.state, "active"); hud(...(HUD[d.state] || ["", "wait"]));
-    for (const s of d.results) {
-      if (s.top.length) { render(s.top); note(s.reason === "timeout" ? "超過 5 秒自動切斷。比完請把手放回原位，再比下一個。" : "辨識完成，可以直接比下一個。", s.reason === "timeout"); refreshPracticeLater(); }
-      else note(`這次沒辨識到：${s.message}。`, true);
-    }
-  } catch (e) { if (id === run) { stopAll(); status("連線失敗", "warn"); note(`${e.message}。`, true); } }
-  finally { sending = false; }
+// 每偵測完一格就呼叫一次
+function autoFrame(f) {
+  if (mode !== "auto" || !seg) return;
+  fpsN++;
+  const ev = seg.add(f), m = measure(f), st = seg.state;
+  if (st === "CALIBRATING" || st === "IDLE") fitWidth(f, m);
+  if (ev?.type === "start") { segN++; segStart = ev.frames[0].timestamp; queue = ev.frames.filter(x => x.img); }
+  else if (f.img && (st === "SIGNING" || st === "ENDING" || ev?.type === "end")) queue.push(f);
+  if (ev?.type === "end") { if (ev.valid) send(segN, ev); else queue = []; }
+  else if (queue.length >= BATCH && (st === "SIGNING" || st === "ENDING")) send(segN, null);
+  noShoulder = m.known ? 0 : noShoulder || performance.now();
+  autoHud(f, st);
+  checkFps();
+}
+// 上傳畫面的寬度：讓肩寬約 80 像素。只在沒在比的時候調整，同一段的畫面大小一致
+function fitWidth(f, m) {
+  if (!m.known || !(m.width > 0)) return;
+  const w = Math.max(256, Math.min(640, Math.round(f.size[0] * SHOULDER_PX / m.width / 32) * 32));
+  if (Math.abs(w - cap.imgW) >= 64) cap.imgW = w;
+}
+// 比劃中的畫面分批同時上傳；結束時等前面幾批都送到，再送最後一批並辨識
+let parts = [];
+const ready = batch => Promise.all(batch.map(async x => ({ ...x, img: await x.img }))).then(a => a.filter(x => x.img));
+function send(n, ev) {
+  const batch = queue, id = run, body = { session, seg: n, target_id: target?.id ?? null }; queue = [];
+  if (!ev) { parts.push(ready(batch).then(frames => api("/api/segment", { method: "POST", body: { ...body, frames } })).catch(() => {})); return; }
+  const prev = parts; parts = []; pending++;
+  ready(batch).then(async frames => {
+    await Promise.all(prev); if (id !== run) return;
+    const d = await api("/api/segment", { method: "POST", body: { ...body, frames, end: true, end_t: ev.end, reason: ev.reason } });
+    if (id === run && mode === "auto") showResult(d.result);
+  }).catch(e => {
+    if (id !== run) return;
+    note(`這次沒辨識到：${e.message}。請再比一次。`, true); hud("連線不穩，請再比一次", "warn");
+  }).finally(() => { pending--; hudKey = ""; });
+}
+function showResult(r) {
+  if (!r.top.length) { note(`這次沒辨識到：${r.message}。`, true); hud("沒辨識到，請再比一次", "warn"); return; }
+  render(r.top); refreshPracticeLater();
+  if (r.reason === "timeout") note("超過 5 秒自動切斷。比完請把手放回原位，再比下一個。", true);
+  else note("辨識完成，可以直接比下一個。");
+}
+const STATUS = { CALIBRATING: "校準中", IDLE: "可以開始比", SIGNING: "比劃中", ENDING: "比劃中", COOLDOWN: "辨識中" };
+// 畫面上的大字：比手語時看著畫面就知道該做什麼
+function autoHud(f, st) {
+  const now = performance.now();
+  let text, tone = "wait";
+  if (st === "CALIBRATING") {
+    if (noShoulder && now - noShoulder > 1500) { text = "看不到肩膀，請往後退"; tone = "warn"; }
+    else if (now - autoAt > 6000) { text = "雙手放腿上或畫面外，別動"; tone = "warn"; }
+    else text = "雙手放下，停 1 秒";
+  } else if (st === "SIGNING" || st === "ENDING") {
+    const left = MAX_SEGMENT - (f.timestamp - segStart); tone = "rec";
+    text = left < 2.5 ? `比劃中・${Math.max(0, Math.ceil(left))} 秒後結束` : "比劃中";
+  } else if (pending > 0 || st === "COOLDOWN") text = "辨識中…";
+  else { text = "可以比了"; tone = "go"; }
+  const key = text + tone;
+  if (key !== hudKey && hud(text, tone)) hudKey = key;
+  const sk = STATUS[st] || st;
+  if (sk !== stateKey) { stateKey = sk; status(sk, "active"); }
+}
+function checkFps() {
+  const now = performance.now();
+  if (now - fpsAt < 3000) return;
+  const fps = fpsN * 1000 / (now - fpsAt); fpsN = 0; fpsAt = now;
+  if (now - autoAt > 4000 && fps < 10) note(`這台裝置每秒只能分析 ${Math.round(fps)} 張畫面（建議 10 張以上），辨識可能變差。可以關掉其他程式或分頁。`, true);
 }
 function startManual() { mode = "manual"; recording = false; clearResult(); status("待命", "active"); $("#startBtn").textContent = "停止辨識"; $("#segBtn").hidden = false; segText(); note("手動切段：按空白鍵開始，比完再按一次就會辨識。按 Esc 取消。"); }
 const segText = () => { $("#segBtn").textContent = recording ? "結束這個詞（空白鍵）" : "開始這個詞（空白鍵）"; };
@@ -152,7 +206,7 @@ async function startClip() {
   catch (e) { if (id === run) { stopAll(); note(e.message, true); } }
 }
 function stopAll() {
-  run++; clearInterval(timer); cap.collect = false; video.playbackRate = 1; mode = null; recording = false; hudOff();
+  run++; cap.collect = false; cap.live = false; seg = null; queue = []; video.playbackRate = 1; mode = null; recording = false; hudOff();
   $("#segBtn").hidden = true; $("#startBtn").textContent = "開始辨識";
 }
 async function toggle() {
@@ -160,9 +214,10 @@ async function toggle() {
   if (busy) return;
   if (source === "cam" && !camStream && !(await openCamera())) return;
   if (source === "file" && !video.getAttribute("src")) { $("#fileInput").click(); return; }
-  const btn = $("#startBtn"); btn.disabled = true; btn.textContent = "載入中…"; note("第一次使用要下載骨架偵測模型（約 11MB），請稍候。");
-  try { await cap.start(); } catch { note("骨架偵測載入失敗，請重新整理。", true); return; }
+  const btn = $("#startBtn"); btn.disabled = true; btn.textContent = "準備中…"; if (source === "cam") hud("準備中…", "wait"); note("準備骨架偵測中，第一次使用要下載約 11MB，請稍候。");
+  try { await cap.start(); } catch { hudOff(); note("骨架偵測載入失敗，請重新整理。", true); return; }
   finally { btn.disabled = false; btn.textContent = "開始辨識"; }
+  hudOff();
   source === "cam" ? (segMode === "auto" ? startAuto() : startManual()) : startClip();
 }
 function setSeg(m) {

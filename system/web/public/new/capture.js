@@ -9,14 +9,18 @@ const POSE = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24]];
 const IMG_DT = 1 / 15, IMG_W = 640;
 
 let models = null;
-export function loadModels(files) {   // files：已下載好的 [wasm, 手, 身體]（Uint8Array），避免重抓；wasm 由瀏覽器快取
+export function loadModels(files) {   // files：已下載好的 [wasm, 手, 身體]（Uint8Array），避免重抓
   models ??= (async () => {
     const fs = await FilesetResolver.forVisionTasks("../mediapipe/wasm");
+    // MediaPipe 會自己再抓 wasm（手、身體各一次），直接把已下載的內容給它
+    const net = window.fetch;
+    if (files) window.fetch = (u, o) => String(u?.url ?? u).endsWith("vision_wasm_internal.wasm")
+      ? Promise.resolve(new Response(files[0], { headers: { "Content-Type": "application/wasm" } })) : net.call(window, u, o);
     const src = (i, path) => files ? { modelAssetBuffer: files[i].slice() } : { modelAssetPath: path };
     const make = async d => [
       await HandLandmarker.createFromOptions(fs, { baseOptions: { ...src(1, "../mediapipe/hand_landmarker.task"), delegate: d }, runningMode: "VIDEO", numHands: 2 }),
       await PoseLandmarker.createFromOptions(fs, { baseOptions: { ...src(2, "../mediapipe/pose_landmarker_lite.task"), delegate: d }, runningMode: "VIDEO", numPoses: 1 })];
-    let m; try { m = await make("GPU"); } catch { m = await make("CPU"); }
+    let m; try { m = await make("GPU").catch(() => make("CPU")); } finally { window.fetch = net; }
     // 先偵測一張空白畫面：第一次偵測要編譯顯示卡程式，會卡住好幾秒，提早做掉
     const c = document.createElement("canvas"); c.width = 64; c.height = 64; c.getContext("2d").fillRect(0, 0, 64, 64);
     try { m[0].detectForVideo(c, 1); m[1].detectForVideo(c, 1); } catch { }

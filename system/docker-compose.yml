@@ -1,0 +1,78 @@
+# 台灣手語反查字典：網頁（nginx）＋ 辨識 API（FastAPI + PyTorch）＋ 資料庫（MySQL）
+# 啟動：cp .env.example .env（填入密碼與模型路徑）後執行 docker compose up -d --build
+name: tsl-lookup
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      TZ: Asia/Taipei
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=+08:00"]
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build:
+      context: ./api
+      network: host   # 建置時下載套件用；執行時不需要連外
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      USER_USERNAME: ${USER_USERNAME}
+      USER_PASSWORD: ${USER_PASSWORD}
+      GPU_GB: ${GPU_GB:-3}
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+      TZ: Asia/Taipei
+    volumes:
+      - ${MODEL_DIR}:/models:ro
+      - ${CCU_VIDEO_DIR}:/videos/ccu:ro
+      - media:/data/media
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  web:
+    build:
+      context: ./web
+      network: host
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8095}:80"
+
+  # 對外 HTTPS 網址（Cloudflare 免費臨時網址，重啟後網址會變）：docker compose --profile tunnel up -d
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    network_mode: host   # 這台主機的容器網路不能直接連外，所以用主機網路連到網頁的埠
+    command: ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:${WEB_PORT:-8095}"]
+
+volumes:
+  db_data:
+  media:

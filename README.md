@@ -123,6 +123,7 @@
 | [docs/重跑步驟.md](docs/重跑步驟.md) | 環境、需要自備的資料、指令順序 |
 | [data/vocab1000.json](data/vocab1000.json) | 1,000 詞詞表與對應的示範影片編號 |
 | `tools/` | 切片、分組、微調、測試、輪流考的程式 |
+| [system/](system/README.md) | 網站系統：即時辨識網頁、辨識 API、MySQL 資料庫，用 Docker Compose 啟動 |
 | [NOTICE.md](NOTICE.md) | 資料與模型的出處、授權、使用限制 |
 
 ## 參考論文

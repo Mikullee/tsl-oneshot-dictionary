@@ -3,7 +3,7 @@ import { Capture, analyzeFile, loadModels } from "./capture.js";
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const FLUSH_MS = 400;
-const LEVEL = { best: "好認", good: "大多認得到", hard: "較難", few: "考題太少", new: "新增的詞" };
+const LEVEL = { best: "好認", good: "大多認得到", likely: "可能好認（考題少）", hard: "較難", few: "考題太少", new: "新增的詞" };
 const STATE = { CALIBRATING: "校準中：雙手放下，別動", IDLE: "待命，可以開始比", SIGNING: "比劃中", ENDING: "確認結束中…", COOLDOWN: "請稍等" };
 const READY = "雙手放下停 1 秒，比一個詞，再把手放回原位，就會列出最像的 10 個詞。";
 

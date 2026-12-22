@@ -17,7 +17,7 @@ CREATE TABLE users (
 CREATE TABLE words (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   text        VARCHAR(32) NOT NULL UNIQUE,
-  level       ENUM('best','good','hard','few','new') NOT NULL DEFAULT 'new',
+  level       ENUM('best','good','likely','hard','few','new') NOT NULL DEFAULT 'new',
   test_count  INT UNSIGNED NOT NULL DEFAULT 0,
   test_top1   INT UNSIGNED NOT NULL DEFAULT 0,
   test_top10  INT UNSIGNED NOT NULL DEFAULT 0,

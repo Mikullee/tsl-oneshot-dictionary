@@ -124,6 +124,7 @@ button, input { font: inherit; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #aab1b8; }
 .lv-best .dot { background: var(--ok); }
 .lv-good .dot { background: #5b8fd6; }
+.lv-likely .dot { background: #fff; border: 2px solid var(--ok); }
 .lv-hard .dot { background: var(--warn); }
 .lv-few .dot { background: #aab1b8; }
 .lv-new .dot { background: #8a63c9; }

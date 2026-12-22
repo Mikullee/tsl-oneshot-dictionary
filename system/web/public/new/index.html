@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>台灣手語字典</title>
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css">
+</head>
+<body data-view="home">
+<header>
+  <a class="brand" href="#home">台灣手語字典</a>
+  <nav><a href="#look">查手語</a><a href="#learn">學手語</a><a class="old" href="../">切換到舊版</a></nav>
+</header>
+<main>
+  <!-- 首頁：主視覺、介紹、選單 -->
+  <div class="view" id="v-home" hidden>
+    <div class="open" id="open">
+    <section class="hero">
+      <canvas id="hero" role="img" aria-label="一雙噪點插畫風格的手，輪流比出學校、朋友、快樂、名字的台灣手語"></canvas>
+      <div class="pitch">
+        <h1 aria-label="這個手語是什麼？"><span aria-hidden="true">這個手語<br>是<b id="ans"></b></span></h1>
+        <p class="lead">對著鏡頭比一次，幫你查出中文意思。<br>想學的話，也有示範可以跟著比。</p>
+        <p class="row"><a class="go" href="#choose" data-scroll="choose">開始使用</a><a class="quiet" href="#about" data-scroll="about">先認識台灣手語</a></p>
+      </div>
+      <p class="heroCtl" id="heroCtl"></p>
+    </section>
+    <div class="sheet">
+    <section class="about" id="about">
+      <h2 class="focus">台灣手語，<br>是一種語言</h2>
+      <div>
+        <p class="lit">它不是把中文一個字一個字比出來。台灣手語由台灣的聾人發展而成，有自己的文法。2019 年公布的《國家語言發展法》，把它列為國家語言。</p>
+        <p class="src">資料來源：<a href="https://www.naer.edu.tw/upload/1/9/doc/3616/%E8%AA%9E%E6%96%87%E9%A0%98%E5%9F%9F-%E8%87%BA%E7%81%A3%E6%89%8B%E8%AA%9E%E8%AA%B2%E7%A8%8B%E6%89%8B%E5%86%8A.pdf">國家教育研究院臺灣手語課程手冊</a>、<a href="https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=H0170143">國家語言發展法</a></p>
+      </div>
+    </section>
+    <!-- 字典裡的詞：往下捲，三排字左右滑開，點了就去看示範 -->
+    <section class="flow" id="flow">
+      <h2>字典裡有 <span id="total">1,000</span> 個詞</h2>
+      <p class="lead">點一個，看它怎麼比。</p>
+      <div class="lane"></div><div class="lane"></div><div class="lane"></div>
+    </section>
+    </div></div>
+    <section class="choose" id="choose">
+      <h2 class="focus">你想做什麼？</h2>
+      <div class="two">
+        <a class="door look" href="#look"><img src="door-look.webp" alt=""><span><b>查手語</b>看到一個手語，想知道意思。<br>或是知道中文，想看怎麼比。</span></a>
+        <a class="door learn" href="#learn"><img src="door-learn.webp" alt=""><span><b>學手語</b>挑生活常用的詞，看示範，<br>再對著鏡頭比比看。</span></a>
+      </div>
+    </section>
+  </div>
+
+  <!-- 查手語：重點是右邊的搜尋和示範，左邊只有一句話、一顆按鈕，後面一雙同色的手。排法參考 fingerspelling.xyz -->
+  <div class="view split" id="v-look" hidden>
+    <section class="side see">
+      <h2>看到手語，<br>不知道意思？</h2>
+      <button class="go" id="lookStart" type="button">開鏡頭比比看</button>
+    </section>
+    <section class="main">
+      <h1>想查哪個詞？</h1>
+      <form id="find"><label class="sr" for="findBox">輸入中文詞</label><input id="findBox" name="q" placeholder="輸入中文，例如：謝謝" autocomplete="off" enterkeyhint="search"></form>
+      <div class="words" id="found" aria-live="polite"></div>
+      <div class="shown" id="lookShown"><div id="lookPeek"></div><div><b id="lookWord"></b><p id="lookDesc"></p><button class="go" id="lookGo" type="button">看完整示範</button></div></div>
+    </section>
+  </div>
+
+  <!-- 學手語：左邊是情境目錄，右邊選詞、看示範 -->
+  <div class="view split" id="v-learn" hidden>
+    <section class="side pick"><h1>今天想學哪一種？</h1><div id="topics" role="group" aria-label="情境"></div></section>
+    <section class="main">
+      <div id="topicWords" class="words"></div>
+      <div class="shown"><div id="peek"></div><div><b id="peekWord"></b><p id="peekDesc"></p><button class="go" id="learnStart" type="button"></button></div></div>
+    </section>
+  </div>
+
+  <!-- 一個詞：看示範 -->
+  <div class="view" id="v-word" hidden>
+    <section id="wordPlayer"></section>
+    <section class="entry">
+      <p class="step" id="wordStep"></p>
+      <h1 id="wordTitle"></h1>
+      <div id="wordKinds" class="words" role="group" aria-label="比法"></div>
+      <p class="lead" id="wordDesc"></p>
+      <button class="go" id="wordTry" type="button">開鏡頭，跟著比一次</button>
+      <p class="turn" id="wordTurn"></p>
+    </section>
+  </div>
+
+  <!-- 鏡頭 -->
+  <div class="view" id="v-cam" hidden>
+    <section class="tell"><h1 id="say" aria-live="polite"></h1><p class="lead" id="sub"></p><div id="acts" class="row"></div></section>
+    <section id="camDemo"></section>
+    <section class="stage" id="stage">
+      <video id="cam" muted playsinline aria-label="你的鏡頭畫面"></video><canvas id="dots" aria-hidden="true"></canvas>
+      <svg id="guide" viewBox="0 0 400 300" aria-hidden="true"><path d="M200 48c25 0 40 20 40 46 0 20-8 36-20 45v14c34 8 62 18 70 48l14 99H96l14-99c8-30 36-40 70-48v-14c-12-9-20-25-20-45 0-26 15-46 40-46z"/></svg>
+      <div id="time"><i></i></div>
+    </section>
+    <p class="row end"><button class="quiet" id="camStop" type="button">結束，關掉鏡頭</button></p>
+  </div>
+
+  <!-- 結果：停在這裡，按了才會再比 -->
+  <div class="view" id="v-result" hidden>
+    <section class="tell"><p class="step" id="resStep"></p><h1 id="resTitle" tabindex="-1"></h1><p class="lead" id="resSub"></p></section>
+    <section id="mine"></section>
+    <section id="resBody"></section>
+    <p class="row" id="resActs"></p>
+  </div>
+</main>
+<footer>示範影片與打法說明：蔡素娟等(2026)。中正大學手語語言學台灣研究中心，<a href="https://twtsl.ccu.edu.tw/">台灣手語線上辭典</a>。<span class="onhome">手的動畫以 WiLoR（MANO 手部模型）從示範影片重建再畫成噪點插畫，僅供非商業課程使用。標題字體是<a href="https://github.com/ButTaiwan/genwan-font">源雲明體</a>。動畫使用 <a href="https://github.com/juliangarnier/anime">Anime.js</a>。</span></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

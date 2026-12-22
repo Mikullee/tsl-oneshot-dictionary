@@ -8,6 +8,8 @@
 *.bin
 *.jpg
 *.png
+!system/web/public/new/hero-*.mp4
+!system/web/public/new/hero-*.jpg
 split.json
 cv/
 ccu*/

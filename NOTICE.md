@@ -16,5 +16,8 @@
 | Logos 編碼器（預訓練權重，需自行下載） | Ovodov 等 (2025)，EMNLP 2025，頁 24340–24353。<https://aclanthology.org/2025.emnlp-main.1238/> | Apache-2.0 |
 | `tools/mvit.py`、`tools/embed3d.py` | 改自 OpenMMLab 的 MViT 實作（Copyright (c) OpenMMLab） | Apache-2.0 |
 | DWPose 與 `easy_dwpose` 套件（需自行安裝） | 用於找出人的位置 | 依原專案規定 |
+| 新版首頁的手部動畫 | 用 [WiLoR](https://github.com/rolpotamias/WiLoR)（MANO 手部模型）從中正辭典的示範影片重建，再畫成插畫 | 僅限非商業用途；只放算好的圖和影片，不含模型 |
+| `system/web/public/new/anime.js` | [Anime.js](https://github.com/juliangarnier/anime) | MIT |
+| 新版標題字體 | [源雲明體](https://github.com/ButTaiwan/genwan-font)（只留用到的字） | OFL 1.1 |
 
 本專案自己的程式尚未指定授權。

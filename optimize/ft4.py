@@ -4,7 +4,7 @@ optional deeper training with layer-wise lr decay, EMA weights. No evaluation he
 import sys,os,json,time,math,re,random,collections,threading,queue,numpy as np
 os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; import torch,cv2
 from concurrent.futures import ThreadPoolExecutor
-sys.path.insert(0,'tools'); from ftlib import *
+sys.path[:0]=['tools',os.path.dirname(os.path.abspath(__file__))]; from ftlib import *; import fastattn; fastattn.patch()
 name,fold,O=sys.argv[1:4]; A=dict(k=8,lr=1.5e-4,ld=1.,steps=1200,T=.1,xw=.5,bal=.5,cap=60,full=1,neg=32,gb=3.3,seed=0,ema=.99,B=24,warm=0.); [A.__setitem__(a,type(A[a])(b)) for a,b in(z.split('=') for z in sys.argv[4:])]; print(A,flush=True)
 k,T,B=A['k'],A['T'],A['B']; torch.cuda.set_per_process_memory_fraction(A['gb']/(torch.cuda.get_device_properties(0).total_memory/2**30)); torch.manual_seed(A['seed']); R=random.Random(A['seed']); N=lambda x:torch.nn.functional.normalize(x.float(),dim=-1)
 J=lambda p:json.load(open(p,encoding='utf-8')); bn=lambda n: re.sub(r'\(地名\)$','',re.sub(r'_[A-Z0-9]+$','',n.strip())).strip(); sp=J(f'cv/fold{fold}.json'); ev=set(sp['eval_signers'])
@@ -56,7 +56,7 @@ def prod():
 def guard():
     try: prod()
     except BaseException as x: print('PRODUCER FAILED',repr(x),flush=True); os._exit(1)
-threading.Thread(target=guard,daemon=True).start(); MB=2 if k>4 else 4; ls=[]; st=0; ids={}
+threading.Thread(target=guard,daemon=True).start(); MB=4 if k<=8 else 2; ls=[]; st=0; ids={}
 while (it:=Q.get()) is not None:
     ws,pos,ig,nd,X=it; y=torch.tensor([ids.setdefault(w,len(ids)) for w in ws]).cuda(); pos=torch.from_numpy(pos).cuda(); ig=torch.from_numpy(ig).cuda(); fr=[]
     with torch.autocast('cuda',dtype=torch.float16):

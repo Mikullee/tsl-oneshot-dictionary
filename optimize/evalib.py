@@ -62,7 +62,7 @@ def groups():
         l = l.strip()
         if not l or l[0] == '#': continue
         if l in ('[A]', '[B]'): c = l[1]
-        else: g[c].append([w.replace('LINE_(', 'LINE (') for w in l.split()])
+        else: g[c].append([w.replace('_(', ' (') for w in l.split()])
     return g
 
 

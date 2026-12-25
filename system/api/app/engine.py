@@ -5,6 +5,8 @@
 字典（每支示範影片的向量）由資料庫載入，新增詞彙後呼叫 load_dictionary() 即可生效。
 模型資料夾有 dictionary_site.npz 時（optimize/build_site.py 產生）：比對前先校正向量（乘 W，讓因人而異的差別影響變小），
 意思相同的詞合成一列。沒有這個檔就和原本一樣。
+再有 signmatch_tsl.pt 和 dictionary_site.npz 裡的 W2、share2 時，同一段畫面給兩個模型看，兩邊的相似度按比例相加；
+此時一支影片的向量是兩個模型的向量接在一起（768 + 768）。
 """
 import os
 import threading
@@ -13,12 +15,16 @@ import cv2
 import numpy as np
 import torch
 
+from .nets.hiera import Hiera
 from .nets.mvit import MViT
 
 FPS = 15.0
 WINDOW = 32
 MEAN = torch.tensor([140.99762122, 129.92701646, 125.25081198]).view(1, 3, 1, 1, 1)
 STD = torch.tensor([62.07248248, 62.94645644, 61.42221137]).view(1, 3, 1, 1, 1)
+MEAN2 = 255 * torch.tensor([.485, .456, .406]).view(1, 3, 1, 1, 1)      # 第二個模型
+STD2 = 255 * torch.tensor([.229, .224, .225]).view(1, 3, 1, 1, 1)
+DIM = 768
 
 
 def windows(n, length=WINDOW, stride=8):
@@ -73,35 +79,46 @@ class Engine:
         self.net = net.eval().to(self.device).requires_grad_(False)
         self.mean, self.std = MEAN.to(self.device), STD.to(self.device)
         self.temperature = temperature
-        self.calib, self.group = None, {}
+        self.calib, self.calib2, self.share2, self.net2, self.group = None, None, 0.0, None, {}
         site = os.path.join(model_dir, "dictionary_site.npz")
         if os.path.exists(site):
             z = np.load(site)
             if "W" in z:
                 self.calib, self.temperature = z["W"].astype(np.float32), float(z["temperature"])
+            if "W2" in z:
+                self.calib2, self.share2 = z["W2"].astype(np.float32), float(z["share2"])
+                net2 = Hiera()
+                net2.load_state_dict({k: v.float() for k, v in torch.load(os.path.join(model_dir, "signmatch_tsl.pt"), map_location="cpu", weights_only=True).items()})
+                self.net2 = net2.eval().to(self.device).requires_grad_(False)
+                self.mean2, self.std2 = MEAN2.to(self.device), STD2.to(self.device)
             self.group = dict(zip(z["words"].tolist(), z["group"].tolist()))
         self.lock = threading.Lock()
         self.dict_lock = threading.Lock()
-        self.matrix = np.zeros((0, 768), np.float32)
+        self.matrix = np.zeros((0, DIM), np.float32)
         self.video_word = np.zeros(0, int)
         self.video_keys, self.word_ids, self.word_text, self.word_row = [], [], [], np.zeros(0, int)
 
     # ── 字典 ──
     def unit(self, v):
-        """校正（有 W 時）並縮成長度 1。v: (N, 768)"""
-        v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
-        if self.calib is None:
-            return v
-        v = v @ self.calib
-        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+        """校正（有 W 時）並縮成長度 1。v: (N, 768)；兩個模型時是 (N, 1536)，各自處理再乘上比重的平方根，內積就是兩邊相似度的加權平均"""
+        length = lambda x: x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+        one = lambda x, w: length(length(x) @ w) if w is not None else length(x)
+        if self.calib2 is None:
+            return one(v[:, :DIM], self.calib)
+        a, b = one(v[:, :DIM], self.calib), one(v[:, DIM:], self.calib2)
+        return np.concatenate([a * np.sqrt(1 - self.share2), b * np.sqrt(self.share2)], 1)
 
     def load_dictionary(self, rows):
         """rows: [(word_id, word_text, video_key, embedding bytes)]"""
+        size = DIM * (2 if self.calib2 is not None else 1)
+        old = [r for r in rows if len(r[3]) < 4 * size]
+        if old:                               # 用一個模型時新增的影片，缺第二個模型的向量，沒辦法公平比較
+            print("字典有", len(old), "支影片缺第二個模型的向量，先不列入，請重新新增：", sorted({r[1] for r in old})[:20], flush=True)
+            rows = [r for r in rows if len(r[3]) >= 4 * size]
         ids = sorted({r[0] for r in rows})
         index = {w: i for i, w in enumerate(ids)}
         text = {r[0]: r[1] for r in rows}
-        m = np.stack([np.frombuffer(r[3], np.float32) for r in rows]) if rows else np.zeros((0, 768), np.float32)
-        m = self.unit(m)
+        m = self.unit(np.stack([np.frombuffer(r[3], np.float32)[:size] for r in rows])) if rows else np.zeros((0, size), np.float32)
         same = {}                             # 意思相同的詞是同一列
         row = np.array([same.setdefault(("g", self.group[text[w]]) if text[w] in self.group else ("w", w), len(same)) for w in ids], int)
         with self.dict_lock:
@@ -115,18 +132,21 @@ class Engine:
         """clip: (T, 224, 224, 3) RGB uint8"""
         n = len(clip)
         x = np.stack([clip[np.minimum(np.arange(a, a + WINDOW), n - 1)] for a in windows(n)])
-        out = []
+        out, out2 = [], []
         half = self.device == "cuda"
         with self.lock, torch.autocast(self.device, dtype=torch.float16, enabled=half):
             for i in range(0, len(x), 2):
                 b = torch.from_numpy(np.ascontiguousarray(x[i:i + 2])).to(self.device).permute(0, 4, 1, 2, 3).float()
+                if self.net2 is not None:
+                    out2.append(self.net2((b - self.mean2) / self.std2).float())
                 b = (b - self.mean) / self.std
                 y, size = self.net.patch_embed(b)
                 y = torch.cat((self.net.cls_token.expand(len(y), -1, -1), y), 1)
                 for block in self.net.blocks:
                     y, size = block(y, size)
                 out.append(self.net.norm3(y)[:, 0].float())
-        return torch.cat(out).mean(0).cpu().numpy().astype(np.float32)
+        v = [torch.cat(o).mean(0) for o in (out, out2) if o]
+        return torch.cat(v).cpu().numpy().astype(np.float32)
 
     def top(self, emb, k=10):
         with self.dict_lock:

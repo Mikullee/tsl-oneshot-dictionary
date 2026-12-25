@@ -8,7 +8,7 @@ import sys, os, time, copy, numpy as np, torch, cv2, json
 from concurrent.futures import ThreadPoolExecutor
 os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'; H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = ['tools', H]
 from ftlib import *; import fastattn; fastattn.patch(); from crops import Crops, SZ, MG, pace; from evalib import FORMAL
-out, ck, st = sys.argv[1:4]; lim = int(sys.argv[4]) if len(sys.argv) > 4 else None; torch.cuda.set_per_process_memory_fraction(1.8 / 15.57); E = Enc(8); J = lambda p: json.load(open(p, encoding='utf-8')); C = {n: Crops(os.path.dirname(H) + '/prep', n) for n in (['ccu'] if st == 'ccu' else [st[4:]] if st[3] == ':' else ['mocw', 'mocx'])}
+out, ck, st = sys.argv[1:4]; lim = int(sys.argv[4]) if len(sys.argv) > 4 else None; torch.cuda.set_per_process_memory_fraction(1.8 / 15.57); E = Enc(8); J = lambda p: json.load(open(p, encoding='utf-8')); C = {n: Crops(os.path.dirname(H) + '/prep', n) for n in (['ccu'] if st == 'ccu' else [st[4:]] if st[3:4] == ':' else ['mocw', 'mocx'])}
 z = dict(v=1., c=0., q=1., s=1., m=0, y=0., fit=0, x=0.); D = lambda **k: {**z, **k}
 if st == 'ccu':
     K = [('ccu', x['key']) for x in J('ccu_videos.json')]; V = {'std': D(), 'x1.5': D(v=1.5), 'x2': D(v=2.), 'cut15': D(c=.15), 'cut25': D(c=.25), 'x1.5 cut15': D(v=1.5, c=.15), 'x1.5 cut25': D(v=1.5, c=.25), 'x2 cut25': D(v=2., c=.25), 'turn': D(q=.78), 'x1.5 cut15 turn': D(v=1.5, c=.15, q=.78)}

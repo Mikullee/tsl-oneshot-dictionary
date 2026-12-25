@@ -14,13 +14,13 @@ import numpy as np, torch, cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 from ftlib import *; import fastattn
-from crops import Crops, SZ, MG, pace; from views import strip; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE, base, same_signs
+from crops import Crops, SZ, MG, pace; from views import strip; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE, NAMES, same_signs
 name, fold, O = sys.argv[1:4]
 A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0., cut=0., turn=0., dp=0., tok=0., Tt=.05, D=128, heads=2, lrh=1e-3, txt=0., Tx=.07, strip=0, fps=0)   # fps=1: corpus clips from the 30 fps crops (crops_raw.py), shown at 24 pictures per second (crops.pace); strip=1: both hands magnified under the picture (224 x 320, views.py; crops.py --view=cells must have run); bg / cl: new background / shirt colour, fast: speed up demonstrations, cut: drop up to 30% at each end of demonstrations, turn: squeeze demonstrations sideways like a turned body, rough: dropped frames, low resolution, patches (share of clips); dp: stochastic depth; tok: weight of moment matching; txt: weight of finding the entry by its description; hold=1: development run, 20% of the words get no corpus clips
 for z in sys.argv[4:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); k, T, MB, S = A['k'], A['T'], A['mb'], A['steps']; fastattn.patch('extend' if A['strip'] else 'stretch'); torch.manual_seed(A['seed']); R = random.Random(A['seed']); rn = np.random.default_rng(A['seed'])
 torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); N = lambda x: torch.nn.functional.normalize(x.float(), dim=-1)
-J = lambda p: json.load(open(p, encoding='utf-8')); bn = base
+J = lambda p: json.load(open(p, encoding='utf-8'))
 
 # ---- data: every dictionary video, all clips of training people
 class Hands:   # stored clip + the same frames of both hands
@@ -28,7 +28,7 @@ class Hands:   # stored clip + the same frames of both hands
     def __contains__(s, k): return k in s.a and k in s.b
     def __getitem__(s, k): o, a, b = s.a[k]; h = s.b[k][0]; assert len(o) == len(h); return o, a, b, h
 SRC = {n: 'moc30' if A['fps'] and n != 'ccu' else n for n in ('ccu', 'mocw', 'mocx')}; CR = {s: Crops(f'{O}/prep', s + (A['view'] and '_' + A['view'])) for s in set(SRC.values())}; CR = {s: Hands(c, Crops(f'{O}/prep', s + '_cells')) for s, c in CR.items()} if A['strip'] else CR; CR = {n: CR[s] for n, s in SRC.items()}; ev = set() if fold == 'all' else set(J(f'cv/fold{fold}.json')['eval_signers'])
-V1 = {v: x['word'] for x in VOC for v in x['videos']}; DV = [(x['key'], {bn(n) for n in x['names']} | ({V1[x['key']]} if x['key'] in V1 else set())) for x in J('ccu_videos.json') if x['key'] in CR['ccu']]
+DV = [(x['key'], set(NAMES[x['key']])) for x in J('ccu_videos.json') if x['key'] in CR['ccu']]   # words shown by a video, confirmed other names included (same_signs.txt [link])
 w2d = collections.defaultdict(list); [w2d[w].append(j) for j, (_, s) in enumerate(DV) for w in s]; syn = collections.defaultdict(set); [syn[w].update(s) for s in J('ccu_groups.json') for w in s]
 near = {w: {j for z in syn[w] for j in w2d.get(z, ())} | {j for i in d for z in DV[i][1] for j in w2d[z]} for w, d in list(w2d.items())}   # same or listed synonym: never a negative
 GR = MERGE['A']; gd = collections.defaultdict(set); [gd[GR(w)].update(d) for w, d in list(w2d.items())]; near = {w: s | gd[GR(w)] for w, s in near.items()}   # entries that the finished dictionary lists as one

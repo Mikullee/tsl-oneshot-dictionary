@@ -1,4 +1,4 @@
-"""Same held-out clips, several checkpoints. usage: embdir folds tag...   ({f} in a tag = fold number; a+b = average the similarities of two models)
+"""Same held-out clips, several checkpoints. usage: embdir folds tag...   ({f} in a tag = fold number; a+b = average the similarities of two models, a+b*.5 = b counts half)
 One line per dictionary, Top-1/5/10: all questions | words without example clips | questions about added words | every word equally likely | guard sets (team members at home; Ministry of Education dictionary, test only) | change from the first tag.
 env HOLD=1: development scoring, see evalib.py."""
 import sys, numpy as np
@@ -12,8 +12,8 @@ def one(a):
     for nm, name, merge, how, bonus in ROWS:
         get = F.emb if how in ('1shot', 'mix') else F.white; how = how.replace('w1', '1')
         for t in TAGS:
-            ms = [x.format(f=f) for x in t.split('+')]; d = Dict(F, name, ms[0], merge); assert all(F.emb(m)[k] == F.emb(ms[0])[k] for m in ms for k in ('ck', 'qk', 'ek')); S = sum(d.sims(get(m), how) for m in ms) / len(ms)
-            g = [d.guard([get(m) for m in ms], how, bonus)] if all('g' in F.emb(m) for m in ms) else []; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.pno, g[0] if g else {}, d.qw)
+            ms, wt = zip(*[(x.partition('*')[0], float(x.partition('*')[2] or 1)) for x in t.format(f=f).split('+')]); d = Dict(F, name, ms[0], merge); assert all(F.emb(m)[k] == F.emb(ms[0])[k] for m in ms for k in ('ck', 'qk', 'ek')); S = sum(w * d.sims(get(m), how) for m, w in zip(ms, wt)) / sum(wt)
+            g = [d.guard([get(m) for m in ms], how, bonus, wt)] if all('g' in F.emb(m) for m in ms) else []; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.pno, g[0] if g else {}, d.qw)
     return out
 
 

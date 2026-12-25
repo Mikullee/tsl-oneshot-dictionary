@@ -175,9 +175,10 @@ class Dict:
         for c in s.multi: r -= np.maximum(sum(((S[:, j] == G[:, [s.gl[j[0]]]]) & (S[:, j] > t[:, None])).any(1).astype(int) for j in c) - 1, 0)   # rows above that show the same sign count once
         return r
 
-    def guard(s, zs, how='mix', bonus=0.):
-        """Never trained on: team members at home (daily, k42) and the Ministry of Education dictionary (moe, test only; some signs differ from the CCU demonstration). zs: one or more models (similarities are averaged). set name -> ranks."""
-        f = {w: g for w, g in zip((s.ws[i] for i in s.lab), s.gl)}; assert all(z['gk'] == zs[0]['gk'] for z in zs); k = [x.split('|') for x in zs[0]['gk']]; i = [i for i, x in enumerate(k) if x[1] in f]; k = [k[a] for a in i]; r = s.rank(sum(s.sims(z, how, z['g'][i]) for z in zs) / len(zs), bonus, np.array([f[x[1]] for x in k])); t = np.array([x[0] for x in k]); return {n: r[t == n] for n in ('daily', 'k42', 'moe')}
+    def guard(s, zs, how='mix', bonus=0., wt=None):
+        """Never trained on: team members at home (daily, k42) and the Ministry of Education dictionary (moe, test only; some signs differ from the CCU demonstration). zs: one or more models (similarities are averaged, wt: shares). set name -> ranks."""
+        wt = wt or [1.] * len(zs)
+        f = {w: g for w, g in zip((s.ws[i] for i in s.lab), s.gl)}; assert all(z['gk'] == zs[0]['gk'] for z in zs); k = [x.split('|') for x in zs[0]['gk']]; i = [i for i, x in enumerate(k) if x[1] in f]; k = [k[a] for a in i]; r = s.rank(sum(w * s.sims(z, how, z['g'][i]) for z, w in zip(zs, wt)) / sum(wt), bonus, np.array([f[x[1]] for x in k])); t = np.array([x[0] for x in k]); return {n: r[t == n] for n in ('daily', 'k42', 'moe')}
 
 
 P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if len(r) else '-'

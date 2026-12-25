@@ -182,7 +182,17 @@ class Dict:
 
 
 P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if len(r) else '-'
-even = lambda r, no, pno: '/'.join(f'{100 * ((1 - pno) * (r[~no] <= j).mean() + pno * (r[no] <= j).mean()):.1f}' for j in (1, 5, 10)) if no.any() else P(r)   # every word equally likely to be looked up (questions over-represent words with examples)
+GB = np.array([0, 1, 2, 4, 10])                                                # words with 0 | 1 | 2-3 | 4-9 | 10+ example clips
+NX = collections.Counter(x['word'] for x in [*MW.values(), *MX.values()] if x['signer'] not in FORMAL and x['end'] - x['start'] >= .3)   # clips in the finished dictionary: everybody outside the formal test
+
+
+def fair_weights(words, nex, ws):
+    """Weight of every question if all entries ws of the dictionary were looked up equally often. Questions over-represent frequent words, and those have more example clips and are easier:
+    every tested word counts the same within its group (number of example clips it had in the test), the groups count as much as they do in the finished dictionary."""
+    g = np.searchsorted(GB, nex, 'right') - 1; sh = np.bincount(np.searchsorted(GB, [NX[w] for w in ws], 'right') - 1, minlength=5); u, i, c = np.unique([f'{a}{w}' for a, w in zip(g, words)], return_inverse=True, return_counts=True); k = np.bincount([int(x[0]) for x in u], minlength=5); w = sh[g] / k[g] / c[i]; return w / w.sum()
+
+
+PW = lambda r, w: '/'.join(f'{100 * (w * (r <= j)).sum():.1f}' for j in (1, 5, 10))   # Top-1/5/10 with these weights
 
 
 def paired(a, b, groups, j=1, it=4000, seed=0):

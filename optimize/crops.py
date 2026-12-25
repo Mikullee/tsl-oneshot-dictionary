@@ -1,10 +1,16 @@
 """Decode every clip once: person-normalised 304 px crops as JPEG, stored back to back, shared by all training runs.
-Run from ~/oneshot-tsl (read only). usage: python crops.py outdir [ccu mocw mocx] [--view=hands] [--jobs=10]   -> outdir/<set>.bin + <set>.npz (other views: <set>_<view>)"""
+Run from ~/oneshot-tsl (read only). usage: python crops.py outdir [ccu mocw mocx] [--view=hands|cells] [--jobs=10]   -> outdir/<set>.bin + <set>.npz (other views: <set>_<view>)"""
 import sys, os, json, time
 import numpy as np, cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 SZ, MG = 304, 1.36
+
+
+def pace(n):
+    """How many pictures the model gets of a corpus clip with n frames at 30 per second (crops_raw.py). People in conversation sign fast: 24 per second up to
+    1.3 s, longer clips fill the window of 32, never less than 15 per second (the speed of the dictionary videos)."""
+    t = n / 30; return max(1, round(t * min(24, max(15, 32 / t))))
 
 
 def pre(it):
@@ -18,6 +24,19 @@ def pre(it):
         if j % it[2] == 0 and a0 <= j // it[2] < b + 2:
             f = c.retrieve()[1]; f = cv2.GaussianBlur(f, (0, 0), .5 / r) if r < .6 else f
             o.append(cv2.imencode('.jpg', cv2.warpAffine(f, M, (SZ, SZ), borderValue=(114,) * 3), [1, 90])[1].ravel())
+        j += 1
+    return (o, a - a0, b - a0) if o else None
+
+
+def pre_cells(it):
+    """The same frames as pre, but both hands magnified side by side (views.cells)."""
+    from views import geom, tracks, cells
+    g = geom(it[1]) if os.path.exists(it[1]) else None
+    if g is None: return None
+    a, b = g[3:]; a0 = max(0, a - 2); cr, cl, sw = tracks(it[1]); c = cv2.VideoCapture(it[0]); o = []; j = 0; at = lambda h, t: None if h is None else h[min(t, len(h) - 1)]
+    while c.grab():
+        t = j // it[2]
+        if j % it[2] == 0 and a0 <= t < b + 2: o.append(cv2.imencode('.jpg', cells(c.retrieve()[1], at(cr, t), at(cl, t), sw), [1, 90])[1].ravel())
         j += 1
     return (o, a - a0, b - a0) if o else None
 
@@ -42,7 +61,7 @@ if __name__ == '__main__':
         key, first, off, A, B = [], [0], [0], [], []
         with open(out + '.bin', 'wb') as f, ThreadPoolExecutor(int(opt.get('jobs', 10))) as p:
             for s in range(0, len(it), 512):
-                for k, z in zip(ks[s:s + 512], p.map(pre, it[s:s + 512])):
+                for k, z in zip(ks[s:s + 512], p.map(pre_cells if view == 'cells' else pre, it[s:s + 512])):
                     if z is None: continue
                     for v in z[0]: f.write(v.tobytes()); off.append(off[-1] + len(v))
                     key.append(k); first.append(len(off) - 1); A.append(z[1]); B.append(z[2])

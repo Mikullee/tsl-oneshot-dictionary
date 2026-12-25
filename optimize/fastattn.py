@@ -1,8 +1,10 @@
 """Exact rewrite of MViT decomposed relative-position attention for flash attention.
 q.k + rel_t[k_t] + rel_h[k_h] + rel_w[k_w]  ==  [q, rel_t, rel_h, rel_w] . [k, onehot(k_t), onehot(k_h), onehot(k_w)]"""
 import torch,torch.nn.functional as F,mvit
-from mvit import attention_pool,resize_decomposed_rel_pos as rs
-_oh={}
+from mvit import attention_pool,resize_decomposed_rel_pos as rs0
+_oh={}; GROW='stretch'   # pictures larger than 224 px: 'stretch' = the same scene in more detail (position tables are stretched), 'extend' = something added below at the same scale (distances keep their meaning, larger ones count as the largest known)
+def rs(p,q,k):
+    n=2*max(q,k)-1-len(p); return rs0(F.pad(p.T[None],(n//2,n-n//2),mode='replicate')[0].T if GROW=='extend' and n>0 else p,q,k)
 def onehot(s,dev,dt):
     if (s,dt) not in _oh:
         t,h,w=s; g=torch.cartesian_prod(torch.arange(t),torch.arange(h),torch.arange(w)); o=torch.cat([F.one_hot(g[:,0],t),F.one_hot(g[:,1],h),F.one_hot(g[:,2],w)],1); _oh[s,dt]=F.pad(o,(0,0,1,0)).to(dev,dt)
@@ -18,4 +20,4 @@ def forward(self,x,in_size):
     y=F.scaled_dot_product_attention(q2.to(dt),k2.to(dt),v,scale=1.)
     if self.residual_pooling: y=torch.cat([y[:,:,:1],y[:,:,1:]+q[:,:,1:]],2)
     return self.proj(y.transpose(1,2).reshape(B,-1,self.out_dims)),qs
-def patch(): mvit.MultiScaleAttention.forward=forward
+def patch(grow='stretch'): global GROW; GROW=grow; mvit.MultiScaleAttention.forward=forward

@@ -83,7 +83,7 @@ def gmax(S, g, n, fill=-9.):
 
 
 class Fold:
-    """Clips of one fold. Example clips come from training people only."""
+    """Clips of one fold. Example clips come from training people only. A tag "x~0.5" = model x with half a share of its match with the written descriptions (text)."""
     def __init__(s, D, f):
         s.D, s.f = D, str(f); z = J(f'cv/fold{f}.json'); s.T = {**MW, **MX}; s.T.update({x['key']: x for x in z['test'] + z['train']})
         s.trained = {x['word'] for x in z['train']}; s.ev = set(z['eval_signers']); s.cache = {}
@@ -93,6 +93,7 @@ class Fold:
         return (N(N(e[:, 0]) + N(e[:, 1])) if mirror else N(e[:, 0])).astype(np.float32), list(k)
 
     def emb(s, tag):
+        if '~' in tag: tag, b = tag.split('~'); return s.text(tag, s.emb(tag), float(b))
         if tag not in s.cache:
             c, ck = s._load(tag, 'ccu', 1); q, qk = s._load(tag, 'q', 1); x, xk = s._load(tag, 'qx', 1); t, tk = s._load(tag, 'tr', 0); u, uk = s._load(tag, 'trx', 0)
             assert not {s.T[k]['signer'] for k in tk + uk} & s.ev; q, qk, e, ek = np.concatenate([q, x]), qk + xk, np.concatenate([t, u]), tk + uk
@@ -101,9 +102,16 @@ class Fold:
             if os.path.exists(f'{s.D}/{tag}_g.npz'): s.cache[tag]['g'], s.cache[tag]['gk'] = s._load(tag, 'g', 1)
         return s.cache[tag]
 
+    def text(s, tag, z, b):
+        """Joins the description space of ft5.py txt=1 to the vectors: similarity = (cos + b x match of clip and written description) / (1 + b).
+        <tag>_X.npz (txt_export.py) holds the projection of clips and the projected description of every dictionary video."""
+        x = np.load(f'{s.D}/{tag}_X.npz'); at = {k: i for i, k in enumerate(x['k'])}; p = lambda v: N(20 * v @ x['w'].T + x['b']); j = lambda v, t: N(np.concatenate([v, b ** .5 * t], 1)).astype(np.float32)
+        return {k: j(v, x['t'][[at[i] for i in z['ck']]]) if k == 'c' else j(v, p(s.emb(tag)[k])) if k in ('q', 'e', 'g') else v for k, v in z.items()}
+
     def white(s, tag, lam=1.):
         """Vectors after within-word whitening: directions in which people (and demonstrations) of the same word differ count less.
         The two covariances (person to person, demonstration to people) come from training people only; lam = shrinkage."""
+        if '~' in tag: tag, b = tag.split('~'); return s.text(tag, s.white(tag, lam), float(b))
         if (tag, lam) not in s.cache:
             z = s.emb(tag); u, i = np.unique([s.T[k]['word'] for k in z['ek']], return_inverse=True); n = np.bincount(i); m = np.zeros((len(u), z['e'].shape[1])); np.add.at(m, i, z['e'].astype(float)); m /= n[:, None]
             ok = n[i] > 1; d = (z['e'][ok] - m[i[ok]]) * np.sqrt(n[i[ok]] / (n[i[ok]] - 1))[:, None]; ci = {k: a for a, k in enumerate(z['ck'])}

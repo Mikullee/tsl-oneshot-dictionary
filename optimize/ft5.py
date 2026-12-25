@@ -1,6 +1,8 @@
-"""Fine-tuning, third generation: every clip is compared with the whole dictionary (3,478 videos) and ~2,000 recent clips at every step.
-Dictionary vectors live in a memory bank (refreshed by clean passes and by the clips of each step), recent clips in a queue, so each clip needs
+"""Fine-tuning, third generation: every clip is compared with the whole dictionary (3,478 videos) and with every training clip at every step.
+All vectors live in memory banks (dictionary: refreshed by clean passes and by the clips of each step, clips: by the steps), so each clip needs
 one forward + backward pass; ft4.py needs an extra pass and sees only ~60 dictionary videos per step.
+People sign some words differently from the demonstration, so: (1) clip -> demonstration uses a robust loss (gce: weight = p^gce, clips that look
+nothing like the demonstration pull less), (2) clip -> any video of the word, demonstration or clip of another person (one match is enough).
 Run from ~/oneshot-tsl (read only), crops.py must have run once. usage: name fold|all outdir key=value..."""
 import sys, os, json, time, math, re, random, copy, collections, threading, queue
 os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
@@ -8,9 +10,9 @@ import numpy as np, torch, cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 from ftlib import *; import fastattn; fastattn.patch()
-from crops import Crops, SZ, MG; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL
+from crops import Crops, SZ, MG; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE
 name, fold, O = sys.argv[1:4]
-A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, Tc=.1, xw=.5, bal=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, qs=2048, ref=500, hold=0, mon=240, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0.)   # bg / cl: new background / shirt colour, fast: speed up demonstrations, rough: dropped frames, low resolution, patches (share of clips); hold=1: development run, 20% of the words get no corpus clips
+A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0.)   # bg / cl: new background / shirt colour, fast: speed up demonstrations, rough: dropped frames, low resolution, patches (share of clips); hold=1: development run, 20% of the words get no corpus clips
 for z in sys.argv[4:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); k, T, MB, S = A['k'], A['T'], A['mb'], A['steps']; torch.manual_seed(A['seed']); R = random.Random(A['seed']); rn = np.random.default_rng(A['seed'])
 torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); N = lambda x: torch.nn.functional.normalize(x.float(), dim=-1)
@@ -21,18 +23,21 @@ CR = {n: Crops(f'{O}/prep', n + (A['view'] and '_' + A['view'])) for n in ('ccu'
 V1 = {v: x['word'] for x in VOC for v in x['videos']}; DV = [(x['key'], {bn(n) for n in x['names']} | ({V1[x['key']]} if x['key'] in V1 else set())) for x in J('ccu_videos.json') if x['key'] in CR['ccu']]
 w2d = collections.defaultdict(list); [w2d[w].append(j) for j, (_, s) in enumerate(DV) for w in s]; syn = collections.defaultdict(set); [syn[w].update(s) for s in J('ccu_groups.json') for w in s]
 near = {w: {j for z in syn[w] for j in w2d.get(z, ())} | {j for i in d for z in DV[i][1] for j in w2d[z]} for w, d in list(w2d.items())}   # same or listed synonym: never a negative
+GR = MERGE['A']; gd = collections.defaultdict(set); [gd[GR(w)].update(d) for w, d in list(w2d.items())]; near = {w: s | gd[GR(w)] for w, s in near.items()}   # entries that the finished dictionary lists as one
 L = [dict(x, sub=n) for n in ('mocw', 'mocx') for x in J(f'{n}/list.json') if not set(x['unit_signers']) & ev and x['end'] - x['start'] >= .2 + .1 * (n == 'mocx') and x['key'] in CR[n] and not (A['hold'] and held(x['word']))]
 R.shuffle(L); c = collections.Counter(); K = []
 for x in L:
     c[x['word']] += 1
     if c[x['word']] <= A['cap']: K.append(x)
-sg = collections.defaultdict(set); [sg[x['word']].add(x['signer']) for x in K]; L = [x for x in K if x['word'] in w2d or len(sg[x['word']]) > 1]; assert not {s for x in L for s in x['unit_signers']} & ev
+K = K[:A['lim'] or None]; sg = collections.defaultdict(set); [sg[x['word']].add(x['signer']) for x in K]; L = [x for x in K if x['word'] in w2d or len(sg[x['word']]) > 1]; assert not {s for x in L for s in x['unit_signers']} & ev
 words = sorted({x['word'] for x in L}); wi = {w: i for i, w in enumerate(words)}; n = collections.Counter(x['word'] for x in L); wt = np.array([n[x['word']] ** -A['bal'] for x in L]); wt /= wt.sum(); ND = len(DV)
 SAME = torch.zeros(len(words), ND, dtype=torch.bool); NEAR = SAME.clone()
-for w, i in wi.items(): SAME[i, w2d.get(w, [])] = True; NEAR[i, list(near.get(w, ()))] = True
+for w, i in wi.items(): SAME[i, w2d.get(w, [])] = True; NEAR[i, list(near.get(w, gd.get(GR(w), ())))] = True
 DN = torch.zeros(ND, ND, dtype=torch.bool)   # dictionary video x dictionary video that must not repel it
 for j, (_, s) in enumerate(DV): DN[j, list({i for w in s for i in near[w]} - {j})] = True
-SAME, NEAR, DN = SAME.cuda(), (NEAR & ~SAME).cuda(), DN.cuda(); print(f'dict {ND} clips {len(L)} words {len(words)} (without demonstration {sum(w not in w2d for w in words)})', flush=True)
+grw = np.array([GR(w) for w in words]); NW = torch.from_numpy(grw[:, None] == grw[None]) | ((SAME.float() @ (SAME | NEAR).float().T) > 0); NW = NW | NW.T   # word x word that must not repel each other
+SAME, NEAR, DN, NW = SAME.cuda(), (NEAR & ~SAME).cuda(), DN.cuda(), NW.cuda(); CW = torch.tensor([wi[x['word']] for x in L]).cuda(); CS = torch.tensor([int(x['signer']) for x in L]).cuda(); LW = torch.tensor([A['bal'] * math.log(n[x['word']]) for x in L]).cuda()   # LW: frequent words weigh less as a whole
+print(f'dict {ND} clips {len(L)} words {len(words)} (without demonstration {sum(w not in w2d for w in words)})', flush=True)
 
 
 def aug(p, seed, demo=False):
@@ -73,7 +78,7 @@ PP = E.params(); opt = torch.optim.AdamW([{'params': list(m.parameters()), 'lr':
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S)))); scaler = torch.amp.GradScaler('cuda', init_scale=1024); em = [p.detach().clone() for p in PP]
 
 
-MON = {} if fold == 'all' else {'new people': [('mocw', x) for x in R.sample([x for x in J(f'cv/fold{fold}.json')['test'] if x['signer'] not in FORMAL and not (A['hold'] and held(x['word']))], A['mon'])]} | ({'hidden words': [(x['src'], x) for x in R.sample(held_clips(ev), A['mon'])]} if A['hold'] else {})
+MON = {} if fold == 'all' else {'new people': [('mocw', x) for x in R.sample([x for x in J(f'cv/fold{fold}.json')['test'] if x['signer'] not in FORMAL and x['key'] in CR['mocw'] and not (A['hold'] and held(x['word']))], A['mon'])]} | ({'hidden words': [(x['src'], x) for x in R.sample([x for x in held_clips(ev) if x['key'] in CR[x['src']]], A['mon'])]} if A['hold'] else {})
 
 
 def vec(ps):   # clean vectors of stored clips with the current weights
@@ -106,28 +111,28 @@ def guard():
     except BaseException as x: print('PRODUCER FAILED', repr(x), flush=True); os._exit(1)
 
 
-t0 = time.time(); bank = refresh(); print(f'bank ready {time.time() - t0:.0f}s', flush=True)
-qe, qw, qi, qp = torch.zeros(A['qs'], 768).cuda(), torch.full((A['qs'],), -1).cuda(), torch.full((A['qs'],), -1).cuda(), 0; Q = queue.Queue(8); pool2 = ThreadPoolExecutor(8); threading.Thread(target=guard, daemon=True).start(); st = 0; ls = []; LSE = lambda s, m: torch.logsumexp(s.masked_fill(~m, -1e4), 1)
+t0 = time.time(); bank = refresh(); CB = vec([(x['sub'], x['key']) for x in L]); print(f'banks ready {time.time() - t0:.0f}s', flush=True)
+Q = queue.Queue(8); pool2 = ThreadPoolExecutor(8); threading.Thread(target=guard, daemon=True).start(); st = 0; ls = []; LSE = lambda s, m: torch.logsumexp(s.masked_fill(~m, -1e4), 1)
 while (z := Q.get()) is not None:
-    it, X = z; order = sorted(range(len(it)), key=lambda i: it[i][0]); it = [it[i] for i in order]; X = X[order]; nq = sum(t == 0 for t, _ in it); a_, b_, nb = 0., 0., 0; new = []
+    it, X = z; order = sorted(range(len(it)), key=lambda i: it[i][0]); it = [it[i] for i in order]; X = X[order]; nq = sum(t == 0 for t, _ in it); a_, b_, nb = 0., 0., 0; new, new_c = [], []
     if st and st % A['ref'] == 0: bank = refresh()
     for i in range(0, len(X), MB):
         with torch.no_grad(): h = front(E.pre(X[i:i + MB])).clone()
         with torch.autocast('cuda', dtype=torch.float16): e = tail(h)
-        e = N(e); mine = it[i:i + MB]; live = qw >= 0; cq = [j for j, (t, _) in enumerate(mine) if t == 0]; cd = [j for j, (t, _) in enumerate(mine) if t == 1]; loss = 0. * e.sum()
-        sd, sq = e @ bank.T, e @ qe.T
+        e = N(e); mine = it[i:i + MB]; cq = [j for j, (t, _) in enumerate(mine) if t == 0]; cd = [j for j, (t, _) in enumerate(mine) if t == 1]; loss = 0. * e.sum()
+        sd, sc = e @ bank.T / T, e @ CB.T / T - LW
         if cq:   # corpus clips
-            w = torch.tensor([wi[L[mine[j][1]]['word']] for j in cq]).cuda(); me = torch.tensor([mine[j][1] for j in cq]).cuda(); s = sd[cq] / T; has = SAME[w].any(1); p, ig = SAME[w], NEAR[w]
-            if has.any(): l1 = (LSE(s, ~ig) - LSE(s, p))[has].sum(); loss = loss + l1; a_ += float(l1.detach()); nb += int(has.sum())
-            s2 = sq[cq] / A['Tc']; sm = (w[:, None] == qw[None]) & live; self_ = me[:, None] == qi[None]; pp = sm & ~self_
-            if pp.any(): ng = torch.logaddexp(LSE(s2, ~sm & live), LSE(sd[cq] / A['Tc'], ~(p | ig))); l2 = ((torch.logaddexp(s2, ng[:, None]) - s2) * pp).sum(1)[pp.any(1)] / pp.sum(1)[pp.any(1)]; loss = loss + A['xw'] * l2.sum(); b_ += float(l2.detach().sum())
+            w = torch.tensor([wi[L[mine[j][1]]['word']] for j in cq]).cuda(); me_ = torch.tensor([mine[j][1] for j in cq]).cuda(); s, s2 = sd[cq], sc[cq]; p, ig = SAME[w], NEAR[w]; has = p.any(1); al, po = LSE(s, ~ig), LSE(s, p); lp = (po - al)[has]
+            if has.any(): loss = loss + ((1 - torch.exp(A['gce'] * lp)) / A['gce'] if A['gce'] else -lp).sum(); a_ -= float(lp.detach().sum()); nb += int(has.sum())
+            sm = w[:, None] == CW[None]; pp = sm & (CS[me_][:, None] != CS[None]); ok = pp.any(1) | has; l2 = (torch.logaddexp(LSE(s2, pp | ~NW[w][:, CW]), al) - torch.logaddexp(LSE(s2, pp), po))[ok]; loss = loss + A['xw'] * l2.sum(); b_ += float(l2.detach().sum())
         if cd:   # dictionary clips: stay apart from other entries, close to at least one recent clip of the word
-            j_ = torch.tensor([mine[j][1] for j in cd]).cuda(); s = sd[cd] / T; me = torch.zeros_like(s, dtype=torch.bool).scatter(1, j_[:, None], True); loss = loss + (LSE(s, ~DN[j_]) - LSE(s, me)).sum(); s2 = sq[cd] / A['Tc']; sm = SAME[qw.clamp(min=0)][:, j_].T & live; al = ~(NEAR[qw.clamp(min=0)][:, j_].T) & live; ok = sm.any(1)
+            j_ = torch.tensor([mine[j][1] for j in cd]).cuda(); s = sd[cd]; me = torch.zeros_like(s, dtype=torch.bool).scatter(1, j_[:, None], True); loss = loss + (LSE(s, ~DN[j_]) - LSE(s, me)).sum(); s2 = sc[cd]; sm = SAME[:, j_].T[:, CW]; al = ~NEAR[:, j_].T[:, CW]; ok = sm.any(1)
             if ok.any(): loss = loss + A['xw'] * (LSE(s2, al) - LSE(s2, sm))[ok].sum()
         scaler.scale(loss / len(X)).backward(); e = e.detach()
-        if cq: x_ = torch.arange(qp, qp + len(cq)).cuda() % A['qs']; qe[x_] = e[cq]; qw[x_] = w; qi[x_] = torch.tensor([mine[j][1] for j in cq]).cuda(); qp = (qp + len(cq)) % A['qs']
+        if cq: new_c.append((me_, e[cq]))
         if cd: new.append((j_, e[cd]))
     for j_, v in new: bank[j_] = N(bank[j_] + v)
+    for j_, v in new_c: CB[j_] = v
     scaler.unscale_(opt); torch.nn.utils.clip_grad_norm_(PP, 1.); scaler.step(opt); scaler.update(); opt.zero_grad(); sched.step(); st += 1; m = min(A['ema'], st / (st + 10)); torch._foreach_lerp_(em, [p.detach() for p in PP], 1 - m); ls.append((a_ / max(1, nb), b_ / max(1, nq))); assert math.isfinite(ls[-1][0]) and math.isfinite(ls[-1][1])
     if st % 100 == 0 or st in (5, 25): print(f'step {st} dict {np.mean([a for a, _ in ls[-100:]]):.3f} pair {np.mean([b for _, b in ls[-100:]]):.3f} t {time.time() - t0:.0f}s peak {torch.cuda.max_memory_reserved() / 2**30:.2f}GB', flush=True)
 torch.save(E.state(), f'{O}/ft/{name}_last.pt'); torch._foreach_copy_([p.data for p in PP], em); print(f'EMA t {time.time() - t0:.0f}s', flush=True); refresh(); byid = {id(p): e for p, e in zip(PP, em)}; torch.save({n: byid[id(p)].cpu() for n, p in E.m.named_parameters() if p.requires_grad}, f'{O}/ft/{name}_ema.pt'); print('FINISHED', name, flush=True)

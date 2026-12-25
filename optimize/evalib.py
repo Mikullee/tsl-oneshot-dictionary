@@ -1,6 +1,6 @@
 """Shared scoring: one place for dictionaries, merged entries and ranks, so every comparison uses the same rules.
 Run from ~/oneshot-tsl (read only). Queries are held-out people only; formal-test signers were never embedded (embed_multi.py)."""
-import json, re, os, collections
+import json, re, os, collections, hashlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +14,22 @@ VOC = {x['word']: x['videos'] for x in J('vocab1000.json')}
 CCU = collections.defaultdict(set)
 for x in J('ccu_videos.json'):
     for n in x['names']: CCU[base(n)].add(x['key'])
-MX = {x['key']: x for x in J('mocx/list.json')}
+MX = {x['key']: dict(x, src='mocx') for x in J('mocx/list.json')}
+MW = {x['key']: dict(x, src='mocw') for x in J('mocw/list.json')}
+HOLD = os.environ.get('HOLD') == '1'   # development runs: score with 20% of the words hidden from training (ft5.py hold=1), they stand for the many words without example clips
+held = lambda w: int(hashlib.md5(w.encode()).hexdigest(), 16) % 5 == 0 and (w in VOC or w in CCU)
+FORMAL = {x['signer'] for x in J('split.json')['test']}                         # people of the formal test: never scored
+
+
+def held_clips(ev, cap=12):
+    """Questions about hidden words: up to cap clips per word from all people outside the evaluation and formal-test groups."""
+    c, o = collections.Counter(), []
+    for x in sorted((x for x in [*MW.values(), *MX.values()] if held(x['word']) and x['signer'] not in FORMAL and not set(x['unit_signers']) & set(ev) and x['end'] - x['start'] >= .3), key=lambda x: hashlib.md5(x['key'].encode()).hexdigest()):
+        c[x['word']] += 1
+        if c[x['word']] <= cap: o.append(x)
+    return o
+
+
 ALLW = set(VOC) | set(CCU) | {x['word'] for x in MX.values()}
 
 
@@ -43,10 +58,22 @@ _G = groups(); _plus = [[w, plain(w)] for w in ALLW if plain(w) != w and plain(w
 MERGE = {'none': lambda w: w, 'A': union(_plus + _G['A']), 'AB': union(_plus + _G['A'] + _G['B'])}
 
 
+def grp(l):
+    """columns sorted by label, for gmax"""
+    o = np.argsort(l, kind='stable'); k = np.asarray(l)[o]; st = np.flatnonzero(np.r_[True, k[1:] != k[:-1]]) if len(k) else np.array([], int); return o, st, k[st]
+
+
+def gmax(S, g, n, fill=-9.):
+    """best column of every label: (rows, columns) -> (rows, n)"""
+    o, st, u = g; G = np.full((len(S), n), fill, np.float32)
+    if len(o): G[:, u] = np.maximum.reduceat(S[:, o], st, axis=1)
+    return G
+
+
 class Fold:
     """Clips of one fold. Example clips come from training people only."""
     def __init__(s, D, f):
-        s.D, s.f = D, str(f); z = J(f'cv/fold{f}.json'); s.T = {x['key']: x for x in z['test'] + z['train']}; s.T.update(MX)
+        s.D, s.f = D, str(f); z = J(f'cv/fold{f}.json'); s.T = {**MW, **MX}; s.T.update({x['key']: x for x in z['test'] + z['train']})
         s.trained = {x['word'] for x in z['train']}; s.ev = set(z['eval_signers']); s.cache = {}
 
     def _load(s, tag, n, mirror):
@@ -56,10 +83,22 @@ class Fold:
     def emb(s, tag):
         if tag not in s.cache:
             c, ck = s._load(tag, 'ccu', 1); q, qk = s._load(tag, 'q', 1); x, xk = s._load(tag, 'qx', 1); t, tk = s._load(tag, 'tr', 0); u, uk = s._load(tag, 'trx', 0)
-            assert not {s.T[k]['signer'] for k in tk + uk} & s.ev
-            s.cache[tag] = dict(c=c, ck=ck, q=np.concatenate([q, x]), qk=qk + xk, e=np.concatenate([t, u]), ek=tk + uk)
+            assert not {s.T[k]['signer'] for k in tk + uk} & s.ev; q, qk, e, ek = np.concatenate([q, x]), qk + xk, np.concatenate([t, u]), tk + uk
+            if HOLD: h, hk = s._load(tag, 'h', 1); q, qk = np.concatenate([q, h]), qk + hk; i = [i for i, k in enumerate(ek) if not held(s.T[k]['word'])]; e, ek = e[i], [ek[j] for j in i]
+            assert not {s.T[k]['signer'] for k in qk} & FORMAL; s.cache[tag] = dict(c=c, ck=ck, q=q, qk=qk, e=e, ek=ek)
             if os.path.exists(f'{s.D}/{tag}_g.npz'): s.cache[tag]['g'], s.cache[tag]['gk'] = s._load(tag, 'g', 1)
         return s.cache[tag]
+
+    def white(s, tag, lam=1.):
+        """Vectors after within-word whitening: directions in which people (and demonstrations) of the same word differ count less.
+        The two covariances (person to person, demonstration to people) come from training people only; lam = shrinkage."""
+        if (tag, lam) not in s.cache:
+            z = s.emb(tag); u, i = np.unique([s.T[k]['word'] for k in z['ek']], return_inverse=True); n = np.bincount(i); m = np.zeros((len(u), z['e'].shape[1])); np.add.at(m, i, z['e'].astype(float)); m /= n[:, None]
+            ok = n[i] > 1; d = (z['e'][ok] - m[i[ok]]) * np.sqrt(n[i[ok]] / (n[i[ok]] - 1))[:, None]; ci = {k: a for a, k in enumerate(z['ck'])}
+            h = np.array([z['c'][ci[k]] - m[a] for a, x in enumerate(u) if n[a] > 1 for k in sorted(VOC.get(x) or CCU.get(x, ())) if k in ci]); h -= h.mean(0)
+            l, U = np.linalg.eigh(d.T @ d / len(d) / 2 + h.T @ h / len(h) / 2); W = (U / np.sqrt(np.maximum(l, 0) + lam * l.mean())) @ U.T
+            s.cache[tag, lam] = {k: N(v @ W).astype(np.float32) if k in ('c', 'q', 'e', 'g') else v for k, v in z.items()}
+        return s.cache[tag, lam]
 
     def words(s, name, ek):
         """1000 | +corpus | +ccu | all. Corpus words need two training people and must not be gesture labels."""
@@ -76,9 +115,9 @@ class Dict:
         pv = [(ci[k], s.id[w]) for w in s.ws for k in sorted(VOC.get(w) or CCU.get(w, ())) if k in ci]; s.vi, s.vl = np.array(pv).T
         s.m = np.array([i for i, k in enumerate(z['ek']) if fold.T[k]['word'] in s.id]); s.el = np.array([s.id[fold.T[z['ek'][i]]['word']] for i in s.m]); s.es = np.array([fold.T[z['ek'][i]]['signer'] for i in s.m])
         s.n = np.bincount(s.el, minlength=len(s.ws)); s.has = np.array(sorted(set(s.el) - set(s.vl)), int); s.lab = np.concatenate([s.vl, s.has]); s.nex = s.n[s.lab]
-        f = MERGE[merge]; gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs
+        f = MERGE[merge]; gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs; s._g, s._e = grp(s.gl), grp(s.el); s.pno = (s.n == 0).mean()   # pno: share of words without example clips
         V = set(s.ws); w = [fold.T[k]['word'] for k in z['qk']]; s.qi = np.array([i for i, a in enumerate(w) if a in V]); s.y = np.array([gi[f(w[i])] for i in s.qi]); s.qw = np.array([w[i] for i in s.qi]); s.old = np.array([a in VOC for a in s.qw])
-        s.unt = np.array([a not in fold.trained for a in s.qw]); s.signer = np.array([fold.T[z['qk'][i]]['signer'] for i in s.qi]); s.qk = [z['qk'][i] for i in s.qi]
+        s.unt = np.array([a not in fold.trained for a in s.qw]); s.no = np.array([s.n[s.id[a]] == 0 for a in s.qw]); s.signer = np.array([fold.T[z['qk'][i]]['signer'] for i in s.qi]); s.qk = [z['qk'][i] for i in s.qi]
 
     def rows(s, z, examples=True, w=2.):
         """Dictionary vectors: w x demonstration + every example clip of the word (words without a demonstration use the examples)."""
@@ -86,14 +125,15 @@ class Dict:
         return N(np.concatenate([w * z['c'][s.vi] + cen[s.vl] if examples else z['c'][s.vi], cen[s.has]]))
 
     def sims(s, z, how='mix', Q=None):
-        """Query x entry. 1shot: demonstration only | centre: demonstration x2 + example clips | mix: half centre, half nearest example clip (standard)."""
-        Q = z['q'][s.qi] if Q is None else Q; C = Q @ s.rows(z, how != '1shot').T
-        if how != 'mix': return C
-        K = np.full((len(s.ws), len(Q)), -9., np.float32); np.maximum.at(K, s.el, (Q @ z['e'][s.m].T).T); K = K.T[:, s.lab]; return np.where(K > -1, .5 * C + .5 * K, C)
+        """Query x entry. 1shot: demonstration only | centre: demonstration x2 + example clips | mix: half centre, half nearest example clip
+        std: like mix with demonstration x3, for whitened vectors (Fold.white) = the standard since 2026-12-25."""
+        Q = z['q'][s.qi] if Q is None else Q; C = Q @ s.rows(z, how != '1shot', 3. if how == 'std' else 2.).T
+        if how not in ('mix', 'std'): return C
+        K = gmax(Q @ z['e'][s.m].T, s._e, len(s.ws))[:, s.lab]; return np.where(K > -1, .5 * C + .5 * K, C)
 
     def rank(s, S, bonus=0., y=None):
         """bonus: added to entries that have no example clip. Best entry of a word group counts. y: right word group of each query."""
-        y = s.y if y is None else y; G = np.full((s.ng, len(S)), -9., np.float32); np.maximum.at(G, s.gl, (S + bonus * (s.nex == 0)).T.astype(np.float32)); return (G >= G[y, np.arange(len(y))]).sum(0)
+        y = s.y if y is None else y; G = gmax((S + bonus * (s.nex == 0)).astype(np.float32), s._g, s.ng); return (G >= G[np.arange(len(y)), y][:, None]).sum(1)
 
     def guard(s, z, how='mix', bonus=0.):
         """Team members' own recordings (ordinary rooms): set name -> ranks, signers."""
@@ -101,6 +141,7 @@ class Dict:
 
 
 P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if len(r) else '-'
+even = lambda r, no, pno: '/'.join(f'{100 * ((1 - pno) * (r[~no] <= j).mean() + pno * (r[no] <= j).mean()):.1f}' for j in (1, 5, 10)) if no.any() else P(r)   # every word equally likely to be looked up (questions over-represent words with examples)
 
 
 def paired(a, b, groups, j=1, it=4000, seed=0):

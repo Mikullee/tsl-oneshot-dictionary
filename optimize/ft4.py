@@ -6,7 +6,7 @@ import sys,os,json,time,math,re,random,copy,collections,threading,queue,numpy as
 os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; import torch,cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0]=['tools',os.path.dirname(os.path.abspath(__file__))]; from ftlib import *; import fastattn; fastattn.patch(); from crops import Crops,SZ,MG; from scene import Scene,is_green
-name,fold,O=sys.argv[1:4]; A=dict(k=8,lr=1.5e-4,ld=1.,steps=1200,T=.1,xw=.5,bal=.5,cap=60,full=1,neg=32,gb=3.3,seed=0,ema=.99,B=24,mb=4,bg=0.,cl=0.); [A.__setitem__(a,type(A[a])(b)) for a,b in(z.split('=') for z in sys.argv[4:])]; print(A,flush=True)
+name,fold,O=sys.argv[1:4]; A=dict(k=8,lr=1.5e-4,ld=1.,steps=1200,T=.1,xw=.5,bal=.5,cap=60,full=1,neg=32,gb=3.3,seed=0,ema=.99,B=24,mb=4,bg=0.,cl=0.,view=''); [A.__setitem__(a,type(A[a])(b)) for a,b in(z.split('=') for z in sys.argv[4:])]; print(A,flush=True)
 k,T,B,MB=A['k'],A['T'],A['B'],A['mb']; torch.cuda.set_per_process_memory_fraction(A['gb']/(torch.cuda.get_device_properties(0).total_memory/2**30)); torch.manual_seed(A['seed']); R=random.Random(A['seed']); N=lambda x:torch.nn.functional.normalize(x.float(),dim=-1)
 J=lambda p:json.load(open(p,encoding='utf-8')); bn=lambda n: re.sub(r'\(地名\)$','',re.sub(r'_[A-Z0-9]+$','',n.strip())).strip(); sp=J(f'cv/fold{fold}.json'); ev=set(sp['eval_signers'])
 # dictionary: every CCU video with the words it shows
@@ -21,7 +21,7 @@ q=J('mocw/list.json'); R.shuffle(q); c=collections.Counter(); L=[]
 for x in keep(q,'mocw')+keep(J('mocx/list.json'),'mocx'):
     c[x['word']]+=1
     if c[x['word']]<=A['cap']: L.append(x)
-assert not {s for x in L for s in x['unit_signers']}&ev; CR={n:Crops(f'{O}/prep',n) for n in('ccu','mocw','mocx')}; get=lambda n,k: CR[n][k] if k in CR[n] else None
+assert not {s for x in L for s in x['unit_signers']}&ev; CR={n:Crops(f'{O}/prep',n+(A['view'] and '_'+A['view'])) for n in('ccu','mocw','mocx')}; get=lambda n,k: CR[n][k] if k in CR[n] else None
 def aug(p,seed):
     r=random.Random(seed); o,a,b=p; a=max(0,a+r.randint(-2,2)); b=max(b+r.randint(-2,2),a+3); fr=o[a:b] or o; n=len(fr); m=max(3,round(n*r.uniform(.75,1.35))); ix=np.linspace(0,n-1,m).round().astype(int)
     s=224/SZ*MG/r.uniform(.88,1.15); M=cv2.getRotationMatrix2D((SZ/2,SZ/2),r.uniform(-6,6),s); M[:,2]+=112-SZ/2+np.array([r.uniform(-.06,.06),r.uniform(-.06,.06)])*224; ga,be,fl=r.uniform(.75,1.25),r.uniform(-18,18),r.random()<.3; d={}; f=cv2.imdecode(fr[ix[0]],1) if A['bg'] or A['cl'] else None; sc=Scene(r,is_green(f),f,A['bg'],A['cl']) if f is not None else lambda f:f

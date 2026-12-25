@@ -8,20 +8,20 @@ import numpy as np, torch, cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 from ftlib import *; import fastattn; fastattn.patch()
-from crops import Crops, SZ, MG; from scene import Scene, is_green
+from crops import Crops, SZ, MG; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL
 name, fold, O = sys.argv[1:4]
-A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, Tc=.1, xw=.5, bal=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, qs=2048, ref=400, bg=0., cl=0., wd=.05, init='')
+A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, Tc=.1, xw=.5, bal=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, qs=2048, ref=500, hold=0, mon=240, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0.)   # bg / cl: new background / shirt colour, fast: speed up demonstrations, rough: dropped frames, low resolution, patches (share of clips); hold=1: development run, 20% of the words get no corpus clips
 for z in sys.argv[4:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); k, T, MB, S = A['k'], A['T'], A['mb'], A['steps']; torch.manual_seed(A['seed']); R = random.Random(A['seed']); rn = np.random.default_rng(A['seed'])
 torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); N = lambda x: torch.nn.functional.normalize(x.float(), dim=-1)
 J = lambda p: json.load(open(p, encoding='utf-8')); bn = lambda n: re.sub(r'\(地名\)$', '', re.sub(r'_[A-Z0-9]+$', '', n.strip())).strip()
 
 # ---- data: every dictionary video, all clips of training people
-CR = {n: Crops(f'{O}/prep', n) for n in ('ccu', 'mocw', 'mocx')}; ev = set() if fold == 'all' else set(J(f'cv/fold{fold}.json')['eval_signers'])
+CR = {n: Crops(f'{O}/prep', n + (A['view'] and '_' + A['view'])) for n in ('ccu', 'mocw', 'mocx')}; ev = set() if fold == 'all' else set(J(f'cv/fold{fold}.json')['eval_signers'])
 V1 = {v: x['word'] for x in VOC for v in x['videos']}; DV = [(x['key'], {bn(n) for n in x['names']} | ({V1[x['key']]} if x['key'] in V1 else set())) for x in J('ccu_videos.json') if x['key'] in CR['ccu']]
 w2d = collections.defaultdict(list); [w2d[w].append(j) for j, (_, s) in enumerate(DV) for w in s]; syn = collections.defaultdict(set); [syn[w].update(s) for s in J('ccu_groups.json') for w in s]
 near = {w: {j for z in syn[w] for j in w2d.get(z, ())} | {j for i in d for z in DV[i][1] for j in w2d[z]} for w, d in list(w2d.items())}   # same or listed synonym: never a negative
-L = [dict(x, sub=n) for n in ('mocw', 'mocx') for x in J(f'{n}/list.json') if not set(x['unit_signers']) & ev and x['end'] - x['start'] >= .2 + .1 * (n == 'mocx') and x['key'] in CR[n]]
+L = [dict(x, sub=n) for n in ('mocw', 'mocx') for x in J(f'{n}/list.json') if not set(x['unit_signers']) & ev and x['end'] - x['start'] >= .2 + .1 * (n == 'mocx') and x['key'] in CR[n] and not (A['hold'] and held(x['word']))]
 R.shuffle(L); c = collections.Counter(); K = []
 for x in L:
     c[x['word']] += 1
@@ -35,11 +35,18 @@ for j, (_, s) in enumerate(DV): DN[j, list({i for w in s for i in near[w]} - {j}
 SAME, NEAR, DN = SAME.cuda(), (NEAR & ~SAME).cuda(), DN.cuda(); print(f'dict {ND} clips {len(L)} words {len(words)} (without demonstration {sum(w not in w2d for w in words)})', flush=True)
 
 
-def aug(p, seed):
-    r = random.Random(seed); o, a, b = p; a = max(0, a + r.randint(-2, 2)); b = max(b + r.randint(-2, 2), a + 3); fr = o[a:b] or o; n = len(fr); m = max(3, round(n * r.uniform(.75, 1.35))); ix = np.linspace(0, n - 1, m).round().astype(int)
+def aug(p, seed, demo=False):
+    r = random.Random(seed); o, a, b = p; a = max(0, a + r.randint(-2, 2)); b = max(b + r.randint(-2, 2), a + 3); fr = o[a:b] or o; n = len(fr); m = max(3, round(n * (r.uniform(.4, .8) if demo and r.random() < A['fast'] else r.uniform(.75, 1.35)))); ix = np.linspace(0, n - 1, m).round().astype(int); rough = r.random() < A['rough']
+    if rough and r.random() < .5: ix = np.sort([i for i in ix if r.random() > .12] or ix[:1])   # lost frames
+    if rough and r.random() < .4: ix = np.sort(np.concatenate([ix, [i for i in ix if r.random() < .25]])).astype(int)   # stutter
+    low = r.uniform(.35, .8) if rough and r.random() < .5 else 0; er = [(r.randint(0, 200), r.randint(0, 200), r.randint(15, 70), r.randint(15, 70), r.randrange(256)) for _ in range(r.randint(1, 2))] if rough and r.random() < .5 else []
     s = 224 / SZ * MG / r.uniform(.88, 1.15); M = cv2.getRotationMatrix2D((SZ / 2, SZ / 2), r.uniform(-6, 6), s); M[:, 2] += 112 - SZ / 2 + np.array([r.uniform(-.06, .06), r.uniform(-.06, .06)]) * 224; ga, be, fl = r.uniform(.75, 1.25), r.uniform(-18, 18), r.random() < .3; d = {}
     f = cv2.imdecode(fr[ix[0]], 1) if A['bg'] or A['cl'] else None; sc = Scene(r, is_green(f), f, A['bg'], A['cl']) if f is not None else lambda f: f
-    for i in set(ix.tolist()): f = cv2.warpAffine(sc(cv2.imdecode(fr[i], 1)), M.astype(np.float32), (224, 224), borderValue=(114,) * 3); f = cv2.convertScaleAbs(np.maximum(f.astype(np.float32) * ga + be, 0))[:, :, ::-1]; d[i] = f[:, ::-1] if fl else f
+    for i in set(ix.tolist()):
+        f = cv2.warpAffine(sc(cv2.imdecode(fr[i], 1)), M.astype(np.float32), (224, 224), borderValue=(114,) * 3); f = cv2.convertScaleAbs(np.maximum(f.astype(np.float32) * ga + be, 0)); d[i] = f
+        if low: h = int(224 * low); d[i] = cv2.resize(cv2.resize(f, (h, h), interpolation=cv2.INTER_AREA), (224, 224), interpolation=cv2.INTER_LINEAR)
+        for x, y, w, h, c in er: d[i][y:y + h, x:x + w] = c
+        d[i] = d[i][:, ::-1, ::-1] if fl else d[i][:, :, ::-1]
     return to32(np.stack([d[i] for i in ix]), r)
 
 
@@ -66,15 +73,25 @@ PP = E.params(); opt = torch.optim.AdamW([{'params': list(m.parameters()), 'lr':
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S)))); scaler = torch.amp.GradScaler('cuda', init_scale=1024); em = [p.detach().clone() for p in PP]
 
 
-def refresh():   # clean vectors of the whole dictionary with the current weights
+MON = {} if fold == 'all' else {'new people': [('mocw', x) for x in R.sample([x for x in J(f'cv/fold{fold}.json')['test'] if x['signer'] not in FORMAL and not (A['hold'] and held(x['word']))], A['mon'])]} | ({'hidden words': [(x['src'], x) for x in R.sample(held_clips(ev), A['mon'])]} if A['hold'] else {})
+
+
+def vec(ps):   # clean vectors of stored clips with the current weights
     o = []
     with torch.no_grad():
-        for a in range(0, ND, 64):
-            X = list(pool.map(lambda j: clean(CR['ccu'][DV[j][0]]), range(a, min(ND, a + 64))))
+        for a in range(0, len(ps), 64):
+            X = list(pool.map(lambda p: clean(CR[p[0]][p[1]]), ps[a:a + 64]))
             for i in range(0, len(X), MB):
                 b = X[i:i + MB]; h = front(E.pre(np.stack(b + [b[-1]] * (MB - len(b)))))
                 with torch.autocast('cuda', dtype=torch.float16): o.append(tail(h)[:len(b)].float())
     return N(torch.cat(o))
+def refresh():   # whole dictionary + a quick check on people / words the training never sees (one demonstration, rank among all 3,478 videos)
+    d = vec([('ccu', v) for v, _ in DV])
+    for nm, m in MON.items():
+        s = vec([(n, x['key']) for n, x in m]) @ d.T; r = []
+        for i, (_, x) in enumerate(m): t = w2d[x['word']]; best = s[i, t].max(); s[i, list(near[x['word']])] = -2; r.append(1 + int((s[i] > best).sum()))
+        r = np.array(r); print(f'  check {nm}: ' + '/'.join('%.1f' % (100 * (r <= j).mean()) for j in (1, 5, 10)), flush=True)
+    return d
 
 
 def prod():   # half of the dictionary clips belong to words of the batch, the rest are random
@@ -82,7 +99,7 @@ def prod():   # half of the dictionary clips belong to words of the batch, the r
         b = rn.choice(len(L), A['Bq'], replace=False, p=wt); pj = [R.choice(w2d[L[i]['word']]) for i in b if L[i]['word'] in w2d]; R.shuffle(pj); d = set(pj[:A['Bd'] // 2])
         while len(d) < A['Bd']: d.add(R.randrange(ND))
         it = [(0, i) for i in b] + [(1, j) for j in sorted(d)]; R.shuffle(it); ps = [CR[L[i]['sub']][L[i]['key']] if t == 0 else CR['ccu'][DV[i][0]] for t, i in it]
-        Q.put((it, np.stack(list(pool2.map(lambda t: aug(*t), [(p, f"{A['seed']}_{s}_{c}") for c, p in enumerate(ps)])))))
+        Q.put((it, np.stack(list(pool2.map(lambda t: aug(*t), [(p, f"{A['seed']}_{s}_{c}", it[c][0] == 1) for c, p in enumerate(ps)])))))
     Q.put(None)
 def guard():
     try: prod()
@@ -113,4 +130,4 @@ while (z := Q.get()) is not None:
     for j_, v in new: bank[j_] = N(bank[j_] + v)
     scaler.unscale_(opt); torch.nn.utils.clip_grad_norm_(PP, 1.); scaler.step(opt); scaler.update(); opt.zero_grad(); sched.step(); st += 1; m = min(A['ema'], st / (st + 10)); torch._foreach_lerp_(em, [p.detach() for p in PP], 1 - m); ls.append((a_ / max(1, nb), b_ / max(1, nq))); assert math.isfinite(ls[-1][0]) and math.isfinite(ls[-1][1])
     if st % 100 == 0 or st in (5, 25): print(f'step {st} dict {np.mean([a for a, _ in ls[-100:]]):.3f} pair {np.mean([b for _, b in ls[-100:]]):.3f} t {time.time() - t0:.0f}s peak {torch.cuda.max_memory_reserved() / 2**30:.2f}GB', flush=True)
-torch.save(E.state(), f'{O}/ft/{name}_last.pt'); byid = {id(p): e for p, e in zip(PP, em)}; torch.save({n: byid[id(p)].cpu() for n, p in E.m.named_parameters() if p.requires_grad}, f'{O}/ft/{name}_ema.pt'); print('FINISHED', name, flush=True)
+torch.save(E.state(), f'{O}/ft/{name}_last.pt'); torch._foreach_copy_([p.data for p in PP], em); print(f'EMA t {time.time() - t0:.0f}s', flush=True); refresh(); byid = {id(p): e for p, e in zip(PP, em)}; torch.save({n: byid[id(p)].cpu() for n, p in E.m.named_parameters() if p.requires_grad}, f'{O}/ft/{name}_ema.pt'); print('FINISHED', name, flush=True)

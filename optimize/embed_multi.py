@@ -1,16 +1,20 @@
 """Embeddings for many checkpoints in one pass: decoding and the frozen front (blocks 0-7) are shared.
 Run from ~/oneshot-tsl (read only). usage: outdir tag:fold:ckpt ... ('cv' = the five fold models + original model as 'base')
-env KIND: q,ccu,qx,tr,trx,g (g = team members' own recordings of dictionary words, never trained on: a guard against getting worse in ordinary rooms). Formal-test signers are never embedded as queries."""
+ckpt: a.pt | a.pt+b.pt (average of weights) | ...@0.7 (0.7 of the way from the original weights to the fine-tuned ones). env VIEW: std | hands (views.py)
+env KIND: q,ccu,qx,tr,trx,g (g = team members' own recordings of dictionary words, never trained on: a guard against getting worse in ordinary rooms). Formal-test signers are never embedded as queries.
+env HOLD=1: development run (ft5.py hold=1): hidden words give no example clips but extra questions (h)."""
 import sys,os,csv,json,time,copy,queue,threading,collections,numpy as np,torch
 from concurrent.futures import ThreadPoolExecutor
-os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; H=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=['tools',H]; from ftlib import *; import fastattn; fastattn.patch()
-O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx,g').split(',')
+os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; H=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=['tools',H]; from ftlib import *; import fastattn; fastattn.patch(); from evalib import held, held_clips, HOLD; from views import GEOM; GM=GEOM[os.environ.get('VIEW','std')]
+O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx,g'+',h'*HOLD).split(',')
 TS={x['signer'] for x in J('split.json')['test']}; X=[x for x in J('mocx/list.json') if x['end']-x['start']>=.3]; CC=[x['key'] for x in J('ccu_videos.json') if os.path.exists(f"dw/ccu/{x['key']}.npz")]
 F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(int(os.environ.get('K','8'))); S=[]
 for a in sys.argv[2:]: S+=[(str(k),k,f'ft/cv{k}_ep4.pt') for k in range(5)]+[('base',-1,None)] if a=='cv' else [(lambda t,f,c:(t,int(f),c))(*a.split(':',2))]
 tails={}; st0=E.state()
+def weights(c):
+    c,_,al=c.partition('@'); L=[torch.load(x,map_location='cpu',weights_only=True) for x in c.split('+')]; s={n:sum(l[n].float() for l in L)/len(L) for n in L[0]}; return {n:torch.lerp(st0[n].float(),v,float(al)) for n,v in s.items()} if al else s
 for t,f,c in S:
-    if c: E.load(torch.load(c,map_location='cpu',weights_only=True))
+    if c: E.load(weights(c))
     else: E.load(st0)
     tails[t]=copy.deepcopy(torch.nn.ModuleList(E.mods)).requires_grad_(False)
 NF=16-int(os.environ.get('K','8')); FM=copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed,*E.m.blocks[:NF]])).half(); CT=E.m.cls_token.detach().half(); E.m.cpu(); RS=None
@@ -39,12 +43,13 @@ for t,f,c in S:
         if 'q' in KIND: [want(t,'q',item_moc(x['key']),x['key'],1) for x in s['test'] if x['signer'] not in TS]
         if 'qx' in KIND: [want(t,'qx',itx(x),x['key'],1) for x in X if x['signer'] in ev-TS]
         if f<0: continue
-        if 'tr' in KIND: [want(t,'tr',item_moc(x['key']),x['key'],0) for x in s['train']]
-        if 'trx' in KIND: [want(t,'trx',itx(x),x['key'],0) for x in X if not set(x['unit_signers'])&ev]
+        if 'tr' in KIND: [want(t,'tr',item_moc(x['key']),x['key'],0) for x in s['train'] if not(HOLD and held(x['word']))]
+        if 'trx' in KIND: [want(t,'trx',itx(x),x['key'],0) for x in X if not set(x['unit_signers'])&ev and not(HOLD and held(x['word']))]
+        if 'h' in KIND: [want(t,'h',item_moc(x['key']) if x['src']=='mocw' else itx(x),x['key'],1) for x in held_clips(ev)]
 # one decode per clip
 C=collections.defaultdict(list); [C[item[k]].append(k) for k in need]; C=sorted(C.items(),key=lambda z:z[0][0].startswith('ccu')); C=C[:int(os.environ.get('LIM',10**9))]; print('models',list(tails),'clips',len(C),flush=True)
 def get(z):
-    it=z[0]; g=geom(it[1]) if os.path.exists(it[1]) else None; return z,(frames(it[0],g,it[2]) if g else None)
+    it=z[0]; g=GM(it[1]) if os.path.exists(it[1]) else None; return z,(frames(it[0],g,it[2]) if g else None)
 Q=queue.Queue(96)
 def feed():
     try:

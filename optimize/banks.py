@@ -1,15 +1,15 @@
 """Which clip may attract or repel which dictionary video, and the losses against memory banks: every question clip and every demonstration of a step is compared with the whole dictionary and all training clips.
 Same rules as ft5.py (memory banks: Wang et al. 2020, arXiv 1912.06798; one good match among several demonstrations or people is enough: Momeni et al. 2020, arXiv 2010.04002). Run from ~/oneshot-tsl (read only)."""
 import math, random, collections, numpy as np, torch
-from evalib import J, VOC, MERGE, base, held, same_signs
+from evalib import J, MERGE, NAMES, held, same_signs
 LSE = lambda s, m: torch.logsumexp(s.masked_fill(~m, -1e4), 1)
 
 
 class Task:
     """fold: number | all, ccu: dictionary videos at hand, clips: {mocw, mocx} -> clips at hand. L: training clips, DV: dictionary videos with their words, w2d: word -> dictionary videos, wt: how often a clip is drawn."""
     def __init__(s, fold, ccu, clips, hold=0, cap=60, bal=.5, gce=.5, xw=1., seed=0, lim=0, dev='cuda', soft=0.):
-        s.gce, s.xw, s.soft = gce, xw, soft; s.R = R = random.Random(seed); s.ev = ev = set() if fold == 'all' else set(J(f'cv/fold{fold}.json')['eval_signers']); V1 = {v: w for w, vs in VOC.items() for v in vs}
-        s.DV = DV = [(x['key'], {base(n) for n in x['names']} | ({V1[x['key']]} if x['key'] in V1 else set())) for x in J('ccu_videos.json') if x['key'] in ccu]; s.w2d = w2d = collections.defaultdict(list); [w2d[w].append(j) for j, (_, n) in enumerate(DV) for w in n]
+        s.gce, s.xw, s.soft = gce, xw, soft; s.R = R = random.Random(seed); s.ev = ev = set() if fold == 'all' else set(J(f'cv/fold{fold}.json')['eval_signers'])
+        s.DV = DV = [(x['key'], set(NAMES[x['key']])) for x in J('ccu_videos.json') if x['key'] in ccu]; s.w2d = w2d = collections.defaultdict(list); [w2d[w].append(j) for j, (_, n) in enumerate(DV) for w in n]
         syn = collections.defaultdict(set); [syn[w].update(g) for g in J('ccu_groups.json') for w in g]; near = {w: {j for z in syn[w] for j in w2d.get(z, ())} | {j for i in d for z in DV[i][1] for j in w2d[z]} for w, d in list(w2d.items())}   # same or listed synonym: never a negative
         GR = MERGE['A']; gd = collections.defaultdict(set); [gd[GR(w)].update(d) for w, d in list(w2d.items())]; s.near = near = {w: x | gd[GR(w)] for w, x in near.items()}   # entries that the finished dictionary lists as one
         jx = {v: j for j, (v, _) in enumerate(DV)}; s.EQ, s.ALM = EQ, ALM = tuple([[jx[k] for k in m[v] if k in jx] for v, _ in DV] for m in same_signs()); add = lambda w, m: {k for j in w2d.get(w, ()) for k in m[j]}; s.add = add   # the same sign under another name also counts as the word, almost the same is never a negative

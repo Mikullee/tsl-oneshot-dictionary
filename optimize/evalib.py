@@ -14,10 +14,33 @@ VOC = {x['word']: x['videos'] for x in J('vocab1000.json')}
 CCU = collections.defaultdict(set)
 for x in J('ccu_videos.json'):
     for n in x['names']: CCU[base(n)].add(x['key'])
+
+
+def signs():
+    """same_signs.txt. [same] / [near]: video -> videos of the same sign under another name / of almost the same sign (one video with several names is the same sign);
+    [link]: corpus word that has no demonstration of its own = dictionary videos that show the same sign under another name."""
+    at = collections.defaultdict(list); [at[n.strip()].append(x['key']) for x in J('ccu_videos.json') for n in x['names']]; o = {'same': collections.defaultdict(set), 'near': collections.defaultdict(set), 'link': {}}; c = None
+    keys = lambda t: {k for n in t.split() for k in ([n.split('@')[1]] if '@' in n else at[n])}
+    for l in open(HERE + '/same_signs.txt', encoding='utf-8'):
+        l = l.strip()
+        if not l or l[0] == '#': continue
+        if l[0] == '[': c = l[1:-1]; continue
+        if c == 'link': w, t = l.split(' = '); o[c][w] = keys(t); assert o[c][w], l; continue
+        ks = keys(l)
+        for k in ks: o[c][k] |= ks - {k}
+    return o
+
+
+SIGNS = signs(); LINK = SIGNS['link']; same_signs = lambda: (SIGNS['same'], SIGNS['near']); OWN = set(CCU)   # OWN: words the dictionary itself lists
+assert not [w for w in LINK if w in VOC or w in CCU]
+for w, k in LINK.items(): CCU[w] = set(k)
+NAMES = collections.defaultdict(set)                                            # video -> all words it shows
+for w, k in [*CCU.items(), *VOC.items()]:
+    for v in k: NAMES[v].add(w)
 MX = {x['key']: dict(x, src='mocx') for x in J('mocx/list.json')}
 MW = {x['key']: dict(x, src='mocw') for x in J('mocw/list.json')}
 HOLD = os.environ.get('HOLD') == '1'   # development runs: score with 20% of the words hidden from training (ft5.py hold=1), they stand for the many words without example clips
-held = lambda w: int(hashlib.md5(w.encode()).hexdigest(), 16) % 5 == 0 and (w in VOC or w in CCU)
+_held = lambda w: int(hashlib.md5(w.encode()).hexdigest(), 16) % 5 == 0 and (w in VOC or w in OWN); held = lambda w: any(_held(n) for v in LINK[w] for n in NAMES[v]) if w in LINK else _held(w)   # a hidden word is hidden under all its names
 FORMAL = {x['signer'] for x in J('split.json')['test']}                         # people of the formal test: never scored
 
 
@@ -56,18 +79,6 @@ def union(pairs):
 
 _G = groups(); _plus = [[w, plain(w)] for w in ALLW if plain(w) != w and plain(w) in ALLW]
 MERGE = {'none': lambda w: w, 'A': union(_plus + _G['A']), 'AB': union(_plus + _G['A'] + _G['B'])}
-
-
-def same_signs():
-    """same_signs.txt: video -> videos of the same sign under another name, video -> videos of almost the same sign. One video with several names is the same sign."""
-    at = collections.defaultdict(list); [at[n.strip()].append(x['key']) for x in J('ccu_videos.json') for n in x['names']]; o = {'same': collections.defaultdict(set), 'near': collections.defaultdict(set)}
-    for l in open(HERE + '/same_signs.txt', encoding='utf-8'):
-        l = l.strip()
-        if not l or l[0] == '#': continue
-        if l[0] == '[': c = o[l[1:-1]]; continue
-        ks = {k for n in l.split() for k in ([n.split('@')[1]] if '@' in n else at[n])}
-        for k in ks: c[k] |= ks - {k}
-    return o['same'], o['near']
 
 
 def grp(l):
@@ -132,16 +143,30 @@ class Dict:
     """Entries (rows) of one dictionary for one fold: which video, which word, which example clips.
     merge: none | A (names that mean the same, merge_groups.txt) | C (A + entries that are the same sign, same_signs.txt: shown as one row, either name is right)."""
     def __init__(s, fold, name, ref, merge='none'):
-        z = fold.emb(ref); s.ws = fold.words(name, z['ek']); s.id = {w: i for i, w in enumerate(s.ws)}; ci = {k: i for i, k in enumerate(z['ck'])}
+        z = fold.emb(ref); f = MERGE['A' if merge == 'C' else merge]; s.ws = own = fold.words(name, z['ek']); ci = {k: i for i, k in enumerate(z['ck'])}
+        if merge == 'C':   # words outside this dictionary with clips of a sign that is in it: hidden columns of that entry, so example clips count for the sign, not for the name
+            S = SIGNS['same']; at = {v: w for w in own for k in VOC.get(w) or CCU.get(w, ()) for v in (k, *S[k])}; extra = {}
+            for w in sorted({fold.T[k]['word'] for k in z['ek']} - set(own)):
+                t = [at[k] for k in sorted(CCU.get(w, ())) if k in at]
+                if t: extra[w] = t[0]
+            g = f; f = lambda w: g(extra.get(w, w)); s.ws = sorted({*own, *extra})
+        s.own = own; s.id = {w: i for i, w in enumerate(s.ws)}
         pv = [(ci[k], s.id[w]) for w in s.ws for k in sorted(VOC.get(w) or CCU.get(w, ())) if k in ci]; s.vi, s.vl = np.array(pv).T
         s.m = np.array([i for i, k in enumerate(z['ek']) if fold.T[k]['word'] in s.id]); s.el = np.array([s.id[fold.T[z['ek'][i]]['word']] for i in s.m]); s.es = np.array([fold.T[z['ek'][i]]['signer'] for i in s.m])
         s.n = np.bincount(s.el, minlength=len(s.ws)); s.has = np.array(sorted(set(s.el) - set(s.vl)), int); s.lab = np.concatenate([s.vl, s.has]); s.nex = s.n[s.lab]
-        f = MERGE['A' if merge == 'C' else merge]; gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs; s._g, s._e = grp(s.gl), grp(s.el); s.pno = (s.n == 0).mean(); s.cls = None   # pno: share of words without example clips
+        gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs; s._g, s._e = grp(s.gl), grp(s.el); s.pno = (s.n == 0).mean(); s.cls = None   # pno: share of words without example clips
         if merge == 'C':   # class of every column: same sign = same class, words without a video have their own
-            S = same_signs()[0]; vk = [z['ck'][i] for i in s.vi]; u = union([[k, x] for k in set(vk) for x in S[k]]); name_ = [u(k) for k in vk] + ['w%d' % i for i in s.has]; q = {n: i for i, n in enumerate(sorted(set(name_)))}; s.cls = np.array([q[n] for n in name_]); s._c = grp(s.cls)
+            vk = [z['ck'][i] for i in s.vi]; u = union([[k, x] for k in set(vk) for x in S[k]]); name_ = [u(k) for k in vk] + ['w%d' % i for i in s.has]; q = {n: i for i, n in enumerate(sorted(set(name_)))}; s.cls = np.array([q[n] for n in name_]); s._c = grp(s.cls)
             s.ok = [np.unique(s.cls[s.gl == g]) for g in range(s.ng)]; m = [np.flatnonzero(s.cls == c) for c in np.flatnonzero(np.bincount(s.cls) > 1)]; s.multi = [[c[s.gl[c] == g] for g in np.unique(s.gl[c])] for c in m if len(set(s.gl[c])) > 1]
-        V = set(s.ws); w = [fold.T[k]['word'] for k in z['qk']]; s.qi = np.array([i for i, a in enumerate(w) if a in V]); s.y = np.array([gi[f(w[i])] for i in s.qi]); s.qw = np.array([w[i] for i in s.qi]); s.old = np.array([a in VOC for a in s.qw])
-        s.unt = np.array([a not in fold.trained for a in s.qw]); s.no = np.array([s.n[s.id[a]] == 0 for a in s.qw]); s.signer = np.array([fold.T[z['qk'][i]]['signer'] for i in s.qi]); s.qk = [z['qk'][i] for i in s.qi]
+        V = set(own); w = [fold.T[k]['word'] for k in z['qk']]; s.qi = np.array([i for i, a in enumerate(w) if a in V]); s.y = np.array([gi[f(w[i])] for i in s.qi]); s.qw = np.array([w[i] for i in s.qi]); s.old = np.array([a in VOC for a in s.qw])
+        s.unt = np.array([a not in fold.trained for a in s.qw]); s.nsign = s.count(); s.nq = np.array([s.nsign[s.id[a]] for a in s.qw]); s.no = s.nq == 0; s.signer = np.array([fold.T[z['qk'][i]]['signer'] for i in s.qi]); s.qk = [z['qk'][i] for i in s.qi]
+
+    def count(s):
+        """Example clips of every word, clips of the same sign under other names included."""
+        if s.cls is None: return s.n
+        ws, n = collections.defaultdict(set), np.zeros(len(s.ws), int); [ws[c].add(l) for c, l in zip(s.cls, s.lab)]; of = collections.defaultdict(set); [of[l].update(ws[c]) for c, l in zip(s.cls, s.lab)]
+        for l, o in of.items(): n[l] = s.n[list(o)].sum()
+        return n
 
     def rows(s, z, examples=True, w=2.):
         """Dictionary vectors: w x demonstration + every example clip of the word (words without a demonstration use the examples)."""
@@ -183,7 +208,8 @@ class Dict:
 
 P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if len(r) else '-'
 GB = np.array([0, 1, 2, 4, 10])                                                # words with 0 | 1 | 2-3 | 4-9 | 10+ example clips
-NX = collections.Counter(x['word'] for x in [*MW.values(), *MX.values()] if x['signer'] not in FORMAL and x['end'] - x['start'] >= .3)   # clips in the finished dictionary: everybody outside the formal test
+_n = collections.Counter(x['word'] for x in [*MW.values(), *MX.values()] if x['signer'] not in FORMAL and x['end'] - x['start'] >= .3)   # clips in the finished dictionary: everybody outside the formal test
+NX = {w: sum(_n[a] for a in {w} | {a for k in VOC.get(w) or CCU.get(w, ()) for v in (k, *SIGNS['same'][k]) for a in NAMES[v]}) for w in ALLW}   # the same, clips of the sign under all its names
 
 
 def fair_weights(words, nex, ws):

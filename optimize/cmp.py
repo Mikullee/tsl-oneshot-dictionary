@@ -13,7 +13,7 @@ def one(a):
         get = F.emb if how in ('1shot', 'mix') else F.white; how = how.replace('w1', '1')
         for t in TAGS:
             ms, wt = zip(*[(x.partition('*')[0], float(x.partition('*')[2] or 1)) for x in t.format(f=f).split('+')]); d = Dict(F, name, ms[0], merge); assert all(F.emb(m)[k] == F.emb(ms[0])[k] for m in ms for k in ('ck', 'qk', 'ek')); S = sum(w * d.sims(get(m), how) for m, w in zip(ms, wt)) / sum(wt)
-            g = [d.guard([get(m) for m in ms], how, bonus, wt)] if all('g' in F.emb(m) for m in ms) else []; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.n[[d.id[w] for w in d.qw]], g[0] if g else {}, d.qw, d.ws)
+            g = [d.guard([get(m) for m in ms], how, bonus, wt)] if all('g' in F.emb(m) for m in ms) else []; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.nq, g[0] if g else {}, d.qw, d.own)
     return out
 
 

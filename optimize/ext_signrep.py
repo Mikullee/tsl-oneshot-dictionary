@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = ['tools', H]; from ftlib import geom; from crops import Crops, SZ, MG; cv2.setNumThreads(1)
 O, W, FO = sys.argv[1:4]; ST = int(sys.argv[4]) if len(sys.argv) > 4 else 4; J = lambda p: json.load(open(p, encoding='utf-8')); DEV = os.environ.get('DEV', 'cuda'); DT = torch.float16 if DEV == 'cuda' else torch.float32
 if DEV == 'cuda': torch.cuda.set_per_process_memory_fraction(3.2 / (torch.cuda.get_device_properties(0).total_memory / 2**30))
-w = {k: v.to(DEV, DT) for k, v in torch.load(W, map_location='cpu', weights_only=True)['model'].items()}; SM = 'projection_dict.lin.weight' in w; w = {k[18:] if k.startswith('backbone.' * 3) else k: v for k, v in w.items()}; g = lambda k: w['backbone.' + k]; ln = lambda x, p, e=1e-6: F.layer_norm(x, x.shape[-1:], w[p + '.weight'], w[p + '.bias'], e)
+w = {k: v.to(DEV, DT) for k, v in (lambda d: d.get('model', d))(torch.load(W, map_location='cpu', weights_only=True)).items() if torch.is_tensor(v)}; SM = 'projection_dict.lin.weight' in w; w = {k[18:] if k.startswith('backbone.' * 3) else k: v for k, v in w.items()}; g = lambda k: w['backbone.' + k]; ln = lambda x, p, e=1e-6: F.layer_norm(x, x.shape[-1:], w[p + '.weight'], w[p + '.bias'], e)
 ENDS = [1, 4, 20]; POOL = [2, 5]; HEAD = lambda i: 1 if i < 2 else 2 if i < 5 else 4 if i < 21 else 8
 
 

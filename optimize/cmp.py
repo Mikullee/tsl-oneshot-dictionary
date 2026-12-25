@@ -4,7 +4,7 @@ env HOLD=1: development scoring, see evalib.py."""
 import sys, numpy as np
 from concurrent.futures import ProcessPoolExecutor
 from evalib import Fold, Dict, P, even, paired, HOLD
-ROWS = [('1000 一支示範', '1000', 'none', '1shot', 0.), ('1000 示範校正', '1000', 'A', 'w1shot', 0.), ('1000 舊規則', '1000', 'A', 'std', .06), ('1000 標準', '1000', 'A', 'gain', 0.), ('+語料詞 標準', '+corpus', 'A', 'gain', 0.), ('全部 示範校正', 'all', 'A', 'w1shot', 0.), ('全部 標準', 'all', 'A', 'gain', 0.)]   # 校正 = whitened, 標準 = whitened and example clips can only help, see evalib.py
+ROWS = [('1000 一支示範', '1000', 'none', '1shot', 0.), ('1000 示範校正', '1000', 'C', 'w1shot', 0.), ('1000 標準', '1000', 'C', 'gain', 0.), ('+語料詞 標準', '+corpus', 'C', 'gain', 0.), ('全部 示範校正', 'all', 'C', 'w1shot', 0.), ('全部 標準', 'all', 'C', 'gain', 0.)]   # 校正 = whitened, 標準 = whitened and example clips can only help; both with identical signs as one row, see evalib.py
 
 
 def one(a):

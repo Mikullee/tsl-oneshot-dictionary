@@ -6,7 +6,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 J = lambda p: json.load(open(p, encoding='utf-8'))
 N = lambda x: x / np.linalg.norm(x, axis=-1, keepdims=True)
-base = lambda n: re.sub(r'\(地名\)$', '', re.sub(r'_[A-Z0-9]+$', '', n.strip())).strip()
+base = lambda n: re.sub(r'\(地名\)$', '', re.sub(r'(_[A-Z0-9]+)+$', '', n.strip())).strip()
 plain = lambda w: re.sub(r'\++$', '', w)                                      # 看++ -> 看
 gesture = lambda w: '+' in plain(w) or bool(re.search(r'[()（）「 ]', w))      # classifier / gesture labels, not words
 
@@ -58,6 +58,18 @@ _G = groups(); _plus = [[w, plain(w)] for w in ALLW if plain(w) != w and plain(w
 MERGE = {'none': lambda w: w, 'A': union(_plus + _G['A']), 'AB': union(_plus + _G['A'] + _G['B'])}
 
 
+def same_signs():
+    """same_signs.txt: video -> videos of the same sign under another name, video -> videos of almost the same sign. One video with several names is the same sign."""
+    at = collections.defaultdict(list); [at[n.strip()].append(x['key']) for x in J('ccu_videos.json') for n in x['names']]; o = {'same': collections.defaultdict(set), 'near': collections.defaultdict(set)}
+    for l in open(HERE + '/same_signs.txt', encoding='utf-8'):
+        l = l.strip()
+        if not l or l[0] == '#': continue
+        if l[0] == '[': c = o[l[1:-1]]; continue
+        ks = {k for n in l.split() for k in ([n.split('@')[1]] if '@' in n else at[n])}
+        for k in ks: c[k] |= ks - {k}
+    return o['same'], o['near']
+
+
 def grp(l):
     """columns sorted by label, for gmax"""
     o = np.argsort(l, kind='stable'); k = np.asarray(l)[o]; st = np.flatnonzero(np.r_[True, k[1:] != k[:-1]]) if len(k) else np.array([], int); return o, st, k[st]
@@ -77,7 +89,7 @@ class Fold:
         s.trained = {x['word'] for x in z['train']}; s.ev = set(z['eval_signers']); s.cache = {}
 
     def _load(s, tag, n, mirror):
-        z = np.load(f'{s.D}/{tag}_{n}.npz'); e, k = z['e'], z['k']; ok = np.isfinite(e).all((1, 2)); e, k = e[ok], k[ok]
+        z = np.load(f'{s.D}/{tag}_{n}.npz'); e, k = z['e'], z['k']; o = np.argsort(k); o = o[np.isfinite(e[o]).all((1, 2))]; e, k = e[o], k[o]   # sorted: every model has the same order
         return (N(N(e[:, 0]) + N(e[:, 1])) if mirror else N(e[:, 0])).astype(np.float32), list(k)
 
     def emb(s, tag):
@@ -109,13 +121,17 @@ class Fold:
 
 
 class Dict:
-    """Entries (rows) of one dictionary for one fold: which video, which word, which example clips."""
+    """Entries (rows) of one dictionary for one fold: which video, which word, which example clips.
+    merge: none | A (names that mean the same, merge_groups.txt) | C (A + entries that are the same sign, same_signs.txt: shown as one row, either name is right)."""
     def __init__(s, fold, name, ref, merge='none'):
         z = fold.emb(ref); s.ws = fold.words(name, z['ek']); s.id = {w: i for i, w in enumerate(s.ws)}; ci = {k: i for i, k in enumerate(z['ck'])}
         pv = [(ci[k], s.id[w]) for w in s.ws for k in sorted(VOC.get(w) or CCU.get(w, ())) if k in ci]; s.vi, s.vl = np.array(pv).T
         s.m = np.array([i for i, k in enumerate(z['ek']) if fold.T[k]['word'] in s.id]); s.el = np.array([s.id[fold.T[z['ek'][i]]['word']] for i in s.m]); s.es = np.array([fold.T[z['ek'][i]]['signer'] for i in s.m])
         s.n = np.bincount(s.el, minlength=len(s.ws)); s.has = np.array(sorted(set(s.el) - set(s.vl)), int); s.lab = np.concatenate([s.vl, s.has]); s.nex = s.n[s.lab]
-        f = MERGE[merge]; gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs; s._g, s._e = grp(s.gl), grp(s.el); s.pno = (s.n == 0).mean()   # pno: share of words without example clips
+        f = MERGE['A' if merge == 'C' else merge]; gs = sorted({f(w) for w in s.ws}); gi = {w: i for i, w in enumerate(gs)}; s.gl = np.array([gi[f(s.ws[i])] for i in s.lab]); s.ng = len(gs); s.gs = gs; s._g, s._e = grp(s.gl), grp(s.el); s.pno = (s.n == 0).mean(); s.cls = None   # pno: share of words without example clips
+        if merge == 'C':   # class of every column: same sign = same class, words without a video have their own
+            S = same_signs()[0]; vk = [z['ck'][i] for i in s.vi]; u = union([[k, x] for k in set(vk) for x in S[k]]); name_ = [u(k) for k in vk] + ['w%d' % i for i in s.has]; q = {n: i for i, n in enumerate(sorted(set(name_)))}; s.cls = np.array([q[n] for n in name_]); s._c = grp(s.cls)
+            s.ok = [np.unique(s.cls[s.gl == g]) for g in range(s.ng)]; m = [np.flatnonzero(s.cls == c) for c in np.flatnonzero(np.bincount(s.cls) > 1)]; s.multi = [[c[s.gl[c] == g] for g in np.unique(s.gl[c])] for c in m if len(set(s.gl[c])) > 1]
         V = set(s.ws); w = [fold.T[k]['word'] for k in z['qk']]; s.qi = np.array([i for i, a in enumerate(w) if a in V]); s.y = np.array([gi[f(w[i])] for i in s.qi]); s.qw = np.array([w[i] for i in s.qi]); s.old = np.array([a in VOC for a in s.qw])
         s.unt = np.array([a not in fold.trained for a in s.qw]); s.no = np.array([s.n[s.id[a]] == 0 for a in s.qw]); s.signer = np.array([fold.T[z['qk'][i]]['signer'] for i in s.qi]); s.qk = [z['qk'][i] for i in s.qi]
 
@@ -145,7 +161,11 @@ class Dict:
 
     def rank(s, S, bonus=0., y=None):
         """bonus: added to entries that have no example clip. Best entry of a word group counts. y: right word group of each query."""
-        y = s.y if y is None else y; G = gmax((S + bonus * (s.nex == 0)).astype(np.float32), s._g, s.ng); return (G >= G[np.arange(len(y)), y][:, None]).sum(1)
+        y = s.y if y is None else y; S = (S + bonus * (s.nex == 0)).astype(np.float32); G = gmax(S, s._g, s.ng)
+        if s.cls is None: return (G >= G[np.arange(len(y)), y][:, None]).sum(1)
+        C = gmax(S, s._c, s.cls.max() + 1); t = np.array([C[i, s.ok[a]].max() for i, a in enumerate(y)]); r = 1 + (G > t[:, None]).sum(1)
+        for c in s.multi: r -= np.maximum(sum(((S[:, j] == G[:, [s.gl[j[0]]]]) & (S[:, j] > t[:, None])).any(1).astype(int) for j in c) - 1, 0)   # rows above that show the same sign count once
+        return r
 
     def guard(s, zs, how='mix', bonus=0.):
         """Never trained on: team members at home (daily, k42) and the Ministry of Education dictionary (moe, test only; some signs differ from the CCU demonstration). zs: one or more models (similarities are averaged). set name -> ranks."""

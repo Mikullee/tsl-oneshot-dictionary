@@ -42,6 +42,10 @@ class Task:
         me = torch.zeros_like(a, dtype=torch.bool).scatter(1, j[:, None], True); loss = (LSE(a, ~s.DN[j]) - LSE(a, me)).sum(); loss = (1 - s.soft) * loss + s.soft * s.like(a, j, ~s.DN[j], D).sum() if s.soft else loss; sm = s.SAME[:, j].T[:, s.CW]; al = ~s.NEAR[:, j].T[:, s.CW]; ok = sm.any(1)
         return loss + s.xw * (LSE(b, al) - LSE(b, sm))[ok].sum() if ok.any() else loss
 
+    def best(s, a, w):
+        """Question clips: the most similar demonstration of the word, and how far to trust that it shows the same sign (0: the word has none)."""
+        p, ig = s.SAME[w], s.NEAR[w]; return a.masked_fill(~p, -1e4).argmax(1), torch.exp(.5 * (LSE(a, p) - LSE(a, ~ig))) * p.any(1)
+
     def draw(s, rn, Bq, Bd):
         """One step: question clips and dictionary videos; half of the videos belong to words of the questions, the rest are random."""
         b = rn.choice(len(s.L), Bq, replace=False, p=s.wt); pj = [s.R.choice(s.w2d[s.L[i]['word']]) for i in b if s.L[i]['word'] in s.w2d]; s.R.shuffle(pj); d = set(pj[:Bd // 2])
@@ -53,3 +57,18 @@ class Task:
         S = S.clone(); r = []
         for i, w in enumerate(words): best = S[i, [*s.w2d[w], *s.add(w, s.EQ)]].max(); S[i, [*s.near[w], *s.add(w, s.EQ), *s.add(w, s.ALM)]] = -99; r.append(1 + int((S[i] > best).sum()))
         r = np.array(r); return '/'.join('%.1f' % (100 * (r <= j).mean()) for j in (1, 5, 10))
+
+
+class Attr(torch.nn.Module):
+    """Extra questions about a clip: at which place and with which hand shape is it signed (first part, later parts of the sign)? Kezar et al. 2023, arXiv 2302.05759: of 16 properties, hand shape + place of the strong hand helped most.
+    Answers: what the dictionary lists for every video (entry_text.py). keys: dictionary videos, D: size of the clip vectors (unit length)"""
+    def __init__(s, path, keys, D):
+        super().__init__(); z = np.load(path); at = {k: i for i, k in enumerate(z['key'])}; x = z['x'][[at[k] for k in keys]] > 0; nm = [str(n) for n in z['names']]; s.w = []; s.h = torch.nn.ModuleList()
+        for i, (p, later) in enumerate((('L1:', 0), ('H11:', 0), ('L2:', 1), ('H21:', 1))):
+            y = x[:, [j for j, n in enumerate(nm) if n.startswith(p)]].astype(np.float32); y = np.concatenate([y, (x.any(1) & ~y.any(1))[:, None]], 1) if later else y; s.register_buffer(f'y{i}', torch.from_numpy(y / np.maximum(y.sum(1, keepdims=True), 1))); s.h.append(torch.nn.Linear(D, y.shape[1])); s.w.append(.5 if later else 1.)   # later parts: one more answer, 'there is none'
+
+    def loss(s, e, j, trust):   # e: vectors, j: dictionary video that shows the sign
+        return sum(w * -(getattr(s, f'y{i}')[j] * h(20 * e.float()).log_softmax(1)).sum(1) for i, (h, w) in enumerate(zip(s.h, s.w))).mul(trust).sum()
+
+    @torch.no_grad()
+    def right(s, e, j): return ' '.join('%.0f' % (100 * (getattr(s, f'y{i}')[j].gather(1, h(20 * e.float()).argmax(1)[:, None]) > 0).float().mean()) for i, h in enumerate(s.h))   # share of right answers

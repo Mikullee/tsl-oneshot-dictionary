@@ -7,6 +7,7 @@ Optional (tok=1): besides the summary vector, every moment of a clip looks for i
 the picture each) - signs are sequences, and unknown words share their pieces with known ones.
 Optional (txt=1): a clip must also find its entry by what the dictionary writes about the sign (place, hand shape, movement; entry_text.py). Entries
 without example clips have this text too, so what is learned about hands and places should carry over to them.
+Optional (attr=.5): a clip must also tell place and hand shape of its sign, first part and later parts (banks.Attr).
 Run from ~/oneshot-tsl (read only), crops.py must have run once. usage: name fold|all outdir key=value..."""
 import sys, os, json, time, math, re, random, copy, collections, threading, queue
 os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
@@ -14,9 +15,9 @@ import numpy as np, torch, cv2
 from concurrent.futures import ThreadPoolExecutor
 sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 from ftlib import *; import fastattn
-from crops import Crops, SZ, MG, pace; from views import strip; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE, NAMES, same_signs
+from crops import Crops, SZ, MG, pace; from views import strip; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE, NAMES, same_signs; from banks import Attr
 name, fold, O = sys.argv[1:4]
-A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0., cut=0., turn=0., dp=0., tok=0., Tt=.05, D=128, heads=2, lrh=1e-3, txt=0., Tx=.07, strip=0, fps=0)   # fps=1: corpus clips from the 30 fps crops (crops_raw.py), shown at 24 pictures per second (crops.pace); strip=1: both hands magnified under the picture (224 x 320, views.py; crops.py --view=cells must have run); bg / cl: new background / shirt colour, fast: speed up demonstrations, cut: drop up to 30% at each end of demonstrations, turn: squeeze demonstrations sideways like a turned body, rough: dropped frames, low resolution, patches (share of clips); dp: stochastic depth; tok: weight of moment matching; txt: weight of finding the entry by its description; hold=1: development run, 20% of the words get no corpus clips
+A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0., cut=0., turn=0., dp=0., tok=0., Tt=.05, D=128, heads=2, lrh=1e-3, txt=0., Tx=.07, attr=0., strip=0, fps=0)   # fps=1: corpus clips from the 30 fps crops (crops_raw.py), shown at 24 pictures per second (crops.pace); strip=1: both hands magnified under the picture (224 x 320, views.py; crops.py --view=cells must have run); bg / cl: new background / shirt colour, fast: speed up demonstrations, cut: drop up to 30% at each end of demonstrations, turn: squeeze demonstrations sideways like a turned body, rough: dropped frames, low resolution, patches (share of clips); dp: stochastic depth; tok: weight of moment matching; txt: weight of finding the entry by its description; hold=1: development run, 20% of the words get no corpus clips
 for z in sys.argv[4:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); k, T, MB, S = A['k'], A['T'], A['mb'], A['steps']; fastattn.patch('extend' if A['strip'] else 'stretch'); torch.manual_seed(A['seed']); R = random.Random(A['seed']); rn = np.random.default_rng(A['seed'])
 torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); N = lambda x: torch.nn.functional.normalize(x.float(), dim=-1)
@@ -92,7 +93,8 @@ class Drop(torch.nn.Module):   # stochastic depth: a clip now and then skips wha
     def forward(s, x): return x * (torch.rand(len(x), 1, 1, device=x.device) >= A['dp']) / (1 - A['dp']) if s.training else x
 G = Looks().cuda() if A['tok'] else None; DR = []; TX = None
 if A['txt']: z = np.load(f'{O}/prep/ccu_text.npz'); i = {v: j for j, v in enumerate(z['key'])}; TX = Words(torch.from_numpy(z['x'][[i[v] for v, _ in DV]].astype(np.float32))).cuda()
-HD = [(n, m) for n, m in (('G', G), ('X', TX)) if m]   # extra heads
+AT = Attr(f'{O}/prep/ccu_text.npz', [v for v, _ in DV], 768).cuda() if A['attr'] else None
+HD = [(n, m) for n, m in (('G', G), ('X', TX), ('A', AT)) if m]   # extra heads
 if A['dp']:
     for b in E.m.blocks[nf:]: b.drop_path = Drop().eval(); DR.append(b.drop_path)
 def tail_(x):
@@ -134,6 +136,7 @@ def refresh():   # whole dictionary + a quick check on people / words the traini
             r = []
             for i, (_, x) in enumerate(m): w = x['word']; t = [*w2d[w], *add(w, EQ)]; best = s[i, t].max(); s[i, [*near[w], *add(w, EQ), *add(w, ALM)]] = -99; r.append(1 + int((s[i] > best).sum()))
             r = np.array(r); print(f'  check {nm}{sn}: ' + '/'.join('%.1f' % (100 * (r <= j).mean()) for j in (1, 5, 10)), flush=True)
+        if AT: s = q @ d.T; print('  place, shape (first part, later parts) right % ' + AT.right(q, torch.tensor([w2d[x['word']][int(s[i, w2d[x['word']]].argmax())] for i, (_, x) in enumerate(m)]).cuda()), flush=True)
     return d, dt, dm
 
 
@@ -176,6 +179,9 @@ while (z := Q.get()) is not None:
         for q, (g, sd, sc) in enumerate(sims):
             if cq: l, u, m, v = clip_loss(sd[cq], sc if sc is None else sc[cq], CW[me_], me_); loss = loss + g * l; a_ += u * (q == 0); nb += m * (q == 0); b_ += v * (q == 0); c_ += v * (q > 0)
             if cd: loss = loss + g * demo_loss(sd[cd], sc if sc is None else sc[cd], j_)
+        if AT:
+            if cq: s_ = sims[0][1][cq].detach(); p_ = SAME[CW[me_]]; loss = loss + A['attr'] * AT.loss(e[cq], s_.masked_fill(~p_, -1e4).argmax(1), torch.exp(.5 * (LSE(s_, p_) - LSE(s_, ~NEAR[CW[me_]]))) * p_.any(1))
+            if cd: loss = loss + A['attr'] * AT.loss(e[cd], j_, 1.)
         scaler.scale(loss / len(X)).backward(); e = e.detach(); k = (t.detach().half(), tm) if G else None
         if cq: new_c.append((me_, e[cq], k and (k[0][cq], k[1][cq])))
         if cd: new.append((j_, e[cd], k and (k[0][cd], k[1][cd])))

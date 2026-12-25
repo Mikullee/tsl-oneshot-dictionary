@@ -7,9 +7,9 @@ import sys, os, json, time, math; os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'expan
 import numpy as np, torch
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from evalib import J, FORMAL, held, held_clips; from banks import Task; from unisign import UniSign, parts, N, PT, MIR, PARTS, SL; from posepack import one
+from evalib import J, FORMAL, held, held_clips; from banks import Task, Attr; from unisign import UniSign, parts, N, PT, MIR, PARTS, SL; from posepack import one
 name, fold, O, W = sys.argv[1:5]
-A = dict(like='', net='', depth=6, d=256, len=0, steps=4000, lr=2e-4, lrh=1e-3, T=.07, Bq=96, Bd=64, fr=1600, drop=.1, wd=.05, ema=.998, ref=500, hold=0, cap=60, bal=.5, gce=.5, xw=1., soft=0., one=.25, miss=.15, cut=.3, fast=.3, glue=0., bend=1., spd=1.67, spc=2., white=1, seed=0, gb=3.3, lim=0, dev='cuda')   # soft: share of the soft targets (banks.py), one: share of clips with one visible part, miss: with one part covered, glue: share of dictionary clips (half of it for the others) whose ends flow out of and into another sign, like dictionary clips stitched to sentences (Walsh et al. 2025, arXiv 2506.09643), bend: strength of all changes, spd / spc: pace of dictionary / corpus clips (key points are 15 per second, the encoder knows 25 - 30), fr: frames per backward pass, len: fixed number of moments per clip (0 = by the clock)
+A = dict(like='', net='', depth=6, d=256, len=0, steps=4000, lr=2e-4, lrh=1e-3, T=.07, Bq=96, Bd=64, fr=1600, drop=.1, wd=.05, ema=.998, ref=500, hold=0, cap=60, bal=.5, gce=.5, xw=1., soft=0., one=.25, miss=.15, cut=.3, fast=.3, glue=0., attr=0., bend=1., spd=1.67, spc=2., white=1, seed=0, gb=3.3, lim=0, dev='cuda')   # soft: share of the soft targets (banks.py), one: share of clips with one visible part, miss: with one part covered, glue: share of dictionary clips (half of it for the others) whose ends flow out of and into another sign, like dictionary clips stitched to sentences (Walsh et al. 2025, arXiv 2506.09643), attr: weight of the extra questions about place and hand shape (banks.py), bend: strength of all changes, spd / spc: pace of dictionary / corpus clips (key points are 15 per second, the encoder knows 25 - 30), fr: frames per backward pass, len: fixed number of moments per clip (0 = by the clock)
 for z in sys.argv[5:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); dev = A['dev']; S = A['steps']; tag = name + fold; torch.manual_seed(A['seed']); rn = np.random.default_rng(A['seed'])
 if dev == 'cuda': torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); torch.backends.cuda.matmul.allow_tf32 = True
@@ -91,7 +91,7 @@ class Net(torch.nn.Module):
     def forward(s, x, m, keep=None): return N((s.pool(x, m, keep).float() - s.mu) @ s.W)
 
 
-net = Net().to(dev); PP = [p for p in net.parameters()]; print('parameters %.1f million' % (sum(p.numel() for p in PP) / 1e6), flush=True)
+net = Net().to(dev); AT = Attr(f'{O}/prep/ccu_text.npz', [v for v, _ in DV], net.enc.D).to(dev) if A['attr'] else None; PP = [*net.parameters(), *(AT.parameters() if AT else ())]; print('parameters %.1f million' % (sum(p.numel() for p in PP) / 1e6), flush=True)
 
 
 def packs(it, cap):   # clips of similar length together, at most cap frames each
@@ -126,7 +126,8 @@ if fold != 'all':
     if A['hold']: MON['hidden words'] = [(x['key'], x['word']) for x in held_clips(task.ev) if x['key'] in at and x['word'] in task.w2d][:A['lim'] or None]
 def refresh():
     b, c = vec(DI), vec(CI)
-    for n, q in MON.items(): print(f'  check {n} ({len(q)}): ' + task.check(vec([(at[k], False) for k, _ in q]) @ b.T, [w for _, w in q]), flush=True)
+    for n, q in MON.items():
+        v = vec([(at[k], False) for k, _ in q]); s = v @ b.T; print(f'  check {n} ({len(q)}): ' + task.check(s, [w for _, w in q]) + (' | place, shape (first part, later parts) right % ' + AT.right(v, torch.tensor([task.w2d[w][int(s[i, task.w2d[w]].argmax())] for i, (_, w) in enumerate(q)], device=dev)) if AT else ''), flush=True)
     return b, c
 
 
@@ -135,7 +136,7 @@ if A['white']: whiten(vec(CI, raw=True), vec(DI, raw=True))
 bank, CB = refresh(); print(f'ready {time.time() - t0:.0f}s', flush=True)
 if S:
     with torch.no_grad(), amp(): net.enc.start(*build(DR[::max(1, ND // 60)], [True] * len(DR[::max(1, ND // 60)])))
-head = [net.mu, net.W, *net.enc.new]; hid = {id(p) for p in head}; opt = torch.optim.AdamW([{'params': [p for p in PP if id(p) not in hid], 'lr': A['lr']}, {'params': head, 'lr': A['lrh'], 'weight_decay': 0.}], A['lr'], weight_decay=A['wd']); sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S))) if S else 1)
+head = [net.mu, net.W, *net.enc.new, *(AT.parameters() if AT else ())]; hid = {id(p) for p in head}; opt = torch.optim.AdamW([{'params': [p for p in PP if id(p) not in hid], 'lr': A['lr']}, {'params': head, 'lr': A['lrh'], 'weight_decay': 0.}], A['lr'], weight_decay=A['wd']); sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S))) if S else 1)
 em = [p.detach().clone() for p in PP]; ls = []
 for st in range(1, S + 1):
     b, d = task.draw(rn, A['Bq'], A['Bd']); it = [(CR[i], False, i) for i in b] + [(DR[j], True, j) for j in d]; new = []; la = lb = 0.; na = 0
@@ -144,6 +145,9 @@ for st in range(1, S + 1):
         with amp(): e = net(x, m, keep)
         a, c = e @ bank.T / A['T'], e @ CB.T / A['T'] - task.LW; loss = 0. * e.sum(); q = ~dem
         if q.any(): l, v, k, w = task.clip_loss(a[q], c[q], task.CW[own[q]], own[q], (bank, A['T'])); loss = loss + l; la += v; na += k; lb += w
+        if AT:   # only clips whose parts are all visible
+            full = keep.all(1).float(); loss = loss + A['attr'] * AT.loss(e[dem], own[dem], full[dem])
+            if q.any(): j, sure = task.best(a[q].detach(), task.CW[own[q]]); loss = loss + A['attr'] * AT.loss(e[q], j, sure * full[q])
         if dem.any(): loss = loss + task.demo_loss(a[dem], c[dem], own[dem], (bank, A['T']))
         (loss / len(it)).backward(); new.append((dem, own, keep.all(1), e.detach()))
     for dem, own, full, e in new: i = dem & full; bank[own[i]] = N(bank[own[i]] + e[i]); i = ~dem & full; CB[own[i]] = e[i]   # clips with covered parts do not enter the banks

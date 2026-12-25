@@ -42,9 +42,10 @@ def seed():
     with db.cursor() as cur:
         cur.execute("SELECT COUNT(*) n FROM words")
         if cur.fetchone()["n"] == 0:
-            z = np.load(os.path.join(MODEL_DIR, "dictionary1000.npz"))
+            site = os.path.exists(os.path.join(MODEL_DIR, "dictionary_site.npz"))   # 1,532 詞版（optimize/build_site.py）
+            z = np.load(os.path.join(MODEL_DIR, "dictionary_site.npz" if site else "dictionary1000.npz"))
             emb = {str(k): v.astype(np.float32) for k, v in zip(z["videos"], z["emb_finetuned"])}
-            for w in json.load(open(SEED_FILE, encoding="utf-8")):
+            for w in json.load(open(os.path.join(MODEL_DIR, "words.json") if site else SEED_FILE, encoding="utf-8")):
                 cur.execute("INSERT INTO words (text, level, test_count, test_top1, test_top10, source) VALUES (%s,%s,%s,%s,%s,'ccu')",
                             (w["text"], w["level"], w["test_count"], w["test_top1"], w["test_top10"]))
                 wid = cur.lastrowid
@@ -148,7 +149,7 @@ def log_recognition(user, mode, top, frames, ms):
 def save_practice(user, target_id, top, rec_id):
     if not user or not target_id:
         return None
-    rank = next((i + 1 for i, x in enumerate(top) if x["word_id"] == target_id), None)
+    rank = next((i + 1 for i, x in enumerate(top) if target_id in (x["word_id"], *x["also_ids"])), None)
     with db.cursor() as cur:
         cur.execute("SELECT id FROM words WHERE id=%s", (target_id,))
         if cur.fetchone():

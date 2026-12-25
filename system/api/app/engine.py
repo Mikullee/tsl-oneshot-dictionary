@@ -2,6 +2,8 @@
 
 前處理與訓練時相同：依兩肩位置裁切成 224×224、每秒 15 格、裁掉手放下的頭尾。
 字典（每支示範影片的向量）由資料庫載入，新增詞彙後呼叫 load_dictionary() 即可生效。
+模型資料夾有 dictionary_site.npz 時（optimize/build_site.py 產生）：比對前先校正向量（乘 W，讓因人而異的差別影響變小），
+意思相同的詞合成一列。沒有這個檔就和原本一樣。
 """
 import os
 import threading
@@ -65,24 +67,41 @@ class Engine:
         self.net = net.eval().to(self.device).requires_grad_(False)
         self.mean, self.std = MEAN.to(self.device), STD.to(self.device)
         self.temperature = temperature
+        self.calib, self.group = None, {}
+        site = os.path.join(model_dir, "dictionary_site.npz")
+        if os.path.exists(site):
+            z = np.load(site)
+            if "W" in z:
+                self.calib, self.temperature = z["W"].astype(np.float32), float(z["temperature"])
+            self.group = dict(zip(z["words"].tolist(), z["group"].tolist()))
         self.lock = threading.Lock()
         self.dict_lock = threading.Lock()
         self.matrix = np.zeros((0, 768), np.float32)
         self.video_word = np.zeros(0, int)
-        self.video_keys, self.word_ids, self.word_text = [], [], []
+        self.video_keys, self.word_ids, self.word_text, self.word_row = [], [], [], np.zeros(0, int)
 
     # ── 字典 ──
+    def unit(self, v):
+        """校正（有 W 時）並縮成長度 1。v: (N, 768)"""
+        v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+        if self.calib is None:
+            return v
+        v = v @ self.calib
+        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
     def load_dictionary(self, rows):
         """rows: [(word_id, word_text, video_key, embedding bytes)]"""
         ids = sorted({r[0] for r in rows})
         index = {w: i for i, w in enumerate(ids)}
         text = {r[0]: r[1] for r in rows}
         m = np.stack([np.frombuffer(r[3], np.float32) for r in rows]) if rows else np.zeros((0, 768), np.float32)
-        m = m / np.linalg.norm(m, axis=1, keepdims=True)
+        m = self.unit(m)
+        same = {}                             # 意思相同的詞是同一列
+        row = np.array([same.setdefault(("g", self.group[text[w]]) if text[w] in self.group else ("w", w), len(same)) for w in ids], int)
         with self.dict_lock:
             self.matrix, self.video_word = m, np.array([index[r[0]] for r in rows])
             self.video_keys = [r[2] for r in rows]
-            self.word_ids, self.word_text = ids, [text[w] for w in ids]
+            self.word_ids, self.word_text, self.word_row = ids, [text[w] for w in ids], row
 
     # ── 向量 ──
     @torch.inference_mode()
@@ -105,19 +124,26 @@ class Engine:
 
     def top(self, emb, k=10):
         with self.dict_lock:
-            m, vw, keys, ids, text = self.matrix, self.video_word, self.video_keys, self.word_ids, self.word_text
+            m, vw, keys, ids, text, row = self.matrix, self.video_word, self.video_keys, self.word_ids, self.word_text, self.word_row
         if not len(m):
             return []
-        sim = m @ (emb / np.linalg.norm(emb))
+        sim = m @ self.unit(emb[None])[0]
         word_sim = np.full(len(ids), -1.0)
         np.maximum.at(word_sim, vw, sim)      # 一個詞有多種打法時，取最像的那支
-        p = np.exp((word_sim - word_sim.max()) / self.temperature)
+        lead = np.full(row.max() + 1, -1)     # 每列用最像的那個詞代表
+        for i in np.argsort(-word_sim, kind="stable"):
+            if lead[row[i]] < 0:
+                lead[row[i]] = i
+        p = np.full(len(ids), -np.inf)
+        p[lead] = (word_sim[lead] - word_sim.max()) / self.temperature
+        p = np.exp(p)
         p /= p.sum()
         result = []
-        for i in np.argsort(-word_sim)[:k]:
+        for i in lead[np.argsort(-word_sim[lead], kind="stable")][:k]:
             j = np.where(vw == i)[0]
             j = j[np.argsort(-sim[j])]
-            result.append(dict(word_id=ids[i], text=text[i], prob=round(float(p[i]), 4),
+            also = [a for a in np.where(row == row[i])[0] if a != i]
+            result.append(dict(word_id=ids[i], text=text[i], also=[text[a] for a in also], also_ids=[ids[a] for a in also], prob=round(float(p[i]), 4),
                                similarity=round(float(word_sim[i]), 4), videos=[keys[a] for a in j]))
         return result
 

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = ['tools', H]; from ftlib import geom; from crops import Crops, SZ, MG; cv2.setNumThreads(1)
 O, W, FO = sys.argv[1:4]; ST = int(sys.argv[4]) if len(sys.argv) > 4 else 4; J = lambda p: json.load(open(p, encoding='utf-8')); DEV = os.environ.get('DEV', 'cuda'); DT = torch.float16 if DEV == 'cuda' else torch.float32
 if DEV == 'cuda': torch.cuda.set_per_process_memory_fraction(3.2 / (torch.cuda.get_device_properties(0).total_memory / 2**30))
-w = {k: v.to(DEV, DT) for k, v in torch.load(W, map_location='cpu', weights_only=True)['model'].items()}; g = lambda k: w['backbone.' + k]; ln = lambda x, p, e=1e-6: F.layer_norm(x, x.shape[-1:], w[p + '.weight'], w[p + '.bias'], e)
+w = {k: v.to(DEV, DT) for k, v in torch.load(W, map_location='cpu', weights_only=True)['model'].items()}; SM = 'projection_dict.lin.weight' in w; w = {k[18:] if k.startswith('backbone.' * 3) else k: v for k, v in w.items()}; g = lambda k: w['backbone.' + k]; ln = lambda x, p, e=1e-6: F.layer_norm(x, x.shape[-1:], w[p + '.weight'], w[p + '.bias'], e)
 ENDS = [1, 4, 20]; POOL = [2, 5]; HEAD = lambda i: 1 if i < 2 else 2 if i < 5 else 4 if i < 21 else 8
 
 
@@ -19,14 +19,16 @@ def unroll(x):   # B x 8 x 56 x 56 x C -> tokens ordered so that windows of 64 =
 
 def encoder(x):
     """x: B x 3 x 16 x 224 x 224, normalised. -> features (after norm + linear layer), how active the busier hand is (0-1), latent"""
-    x = F.conv3d(x, g('patch_embed.proj.weight'), g('patch_embed.proj.bias'), (2, 4, 4), (1, 3, 3)); B, C, T, Y, X = x.shape; x = x.flatten(2).transpose(1, 2) + g('pos_embed_spatial').repeat(1, T, 1) + g('pos_embed_temporal').repeat_interleave(Y * X, 1); x = unroll(x.view(B, T, Y, X, C)); win = 64
+    x = F.conv3d(x, g('patch_embed.proj.weight'), g('patch_embed.proj.bias'), (4 if SM else 2, 4, 4), (2 if SM else 1, 3, 3)); B, C, T, Y, X = x.shape; x = x.flatten(2).transpose(1, 2) + g('pos_embed_spatial').repeat(1, T, 1) + g('pos_embed_temporal').repeat_interleave(Y * X, 1); x = unroll(x.view(B, T, Y, X, C)); win = 64
     for i in range(24):
         p = f'backbone.blocks.{i}'; n = ln(x, p + '.norm1'); h = HEAD(i); q_ = 4 if i in POOL else 1; win //= q_; local = i <= ENDS[1] + 1   # stage 1-2 and the first block of stage 3 look at one window only
         if i - 1 in ENDS: x = F.linear(n, w[p + '.proj.weight'], w[p + '.proj.bias']); x = x.view(B, q_, -1, x.shape[-1]).amax(1) if q_ > 1 else x
         nw = n.shape[1] // (q_ * win) if local else 1; q, k, v = F.linear(n, w[p + '.attn.qkv.weight'], w[p + '.attn.qkv.bias']).reshape(B, -1, nw, 3, h, x.shape[-1] // h).permute(3, 0, 4, 2, 1, 5)
         if q_ > 1: q = q.reshape(B, h, nw, q_, -1, q.shape[-1]).amax(3)
         a = F.scaled_dot_product_attention(q, k, v).transpose(1, 3).reshape(B, -1, x.shape[-1]); x = x + F.linear(a, w[p + '.attn.proj.weight'], w[p + '.attn.proj.bias']); y = ln(x, p + '.norm2'); x = x + F.linear(F.gelu(F.linear(y, w[p + '.mlp.fc1.weight'], w[p + '.mlp.fc1.bias'])), w[p + '.mlp.fc2.weight'], w[p + '.mlp.fc2.bias'])
-    z = x.float().mean(1); f = F.linear(F.layer_norm(z, (768,), w['fc.0.weight'].float(), w['fc.0.bias'].float(), 1e-5), w['fc.1.weight'].float()); a = F.linear(F.gelu(F.linear(f, w['active_head.0.weight'].float(), w['active_head.0.bias'].float())), w['active_head.2.weight'].float(), w['active_head.2.bias'].float()); return f, a.sigmoid().amax(-1), z   # activity of the busier hand
+    z = x.float().mean(1)
+    if SM: return None, None, z   # ext_signmatch.py has its own last layers
+    f = F.linear(F.layer_norm(z, (768,), w['fc.0.weight'].float(), w['fc.0.bias'].float(), 1e-5), w['fc.1.weight'].float()); a = F.linear(F.gelu(F.linear(f, w['active_head.0.weight'].float(), w['active_head.0.bias'].float())), w['active_head.2.weight'].float(), w['active_head.2.bias'].float()); return f, a.sigmoid().amax(-1), z   # activity of the busier hand
 
 
 def pose(f):

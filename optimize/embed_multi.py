@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; H=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=['tools',H]; from ftlib import *; import fastattn; fastattn.patch()
 O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx').split(',')
 TS={x['signer'] for x in J('split.json')['test']}; X=[x for x in J('mocx/list.json') if x['end']-x['start']>=.3]; CC=[x['key'] for x in J('ccu_videos.json') if os.path.exists(f"dw/ccu/{x['key']}.npz")]
-F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(8); S=[]
+F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(int(os.environ.get('K','8'))); S=[]
 for a in sys.argv[2:]: S+=[(str(k),k,f'ft/cv{k}_ep4.pt') for k in range(5)]+[('base',-1,None)] if a=='cv' else [(lambda t,f,c:(t,int(f),c))(*a.split(':',2))]
 tails={}; st0=E.state()
 for t,f,c in S:

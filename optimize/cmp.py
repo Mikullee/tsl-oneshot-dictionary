@@ -1,19 +1,19 @@
 """Same held-out clips, several checkpoints. usage: embdir folds tag...   ({f} in a tag = fold number; a+b = average the similarities of two models)
-One line per dictionary, Top-1/5/10: all questions | words without example clips | questions about added words | every word equally likely | guard sets (team members at home) | change from the first tag.
+One line per dictionary, Top-1/5/10: all questions | words without example clips | questions about added words | every word equally likely | guard sets (team members at home; Ministry of Education dictionary, test only) | change from the first tag.
 env HOLD=1: development scoring, see evalib.py."""
 import sys, numpy as np
 from concurrent.futures import ProcessPoolExecutor
 from evalib import Fold, Dict, P, even, paired, HOLD
-ROWS = [('1000 一支示範', '1000', 'none', '1shot', 0.), ('1000 未校正', '1000', 'A', 'mix', .05), ('1000 標準', '1000', 'A', 'std', .06), ('+語料詞 標準', '+corpus', 'A', 'std', .06), ('全部 標準', 'all', 'A', 'std', .03)]   # std = whitened, see evalib.py
+ROWS = [('1000 一支示範', '1000', 'none', '1shot', 0.), ('1000 示範校正', '1000', 'A', 'w1shot', 0.), ('1000 舊規則', '1000', 'A', 'std', .06), ('1000 標準', '1000', 'A', 'gain', 0.), ('+語料詞 標準', '+corpus', 'A', 'gain', 0.), ('全部 示範校正', 'all', 'A', 'w1shot', 0.), ('全部 標準', 'all', 'A', 'gain', 0.)]   # 校正 = whitened, 標準 = whitened and example clips can only help, see evalib.py
 
 
 def one(a):
     D, f, TAGS = a; F = Fold(D, f); out = {}
     for nm, name, merge, how, bonus in ROWS:
-        get = F.white if how == 'std' else F.emb
+        get = F.emb if how in ('1shot', 'mix') else F.white; how = how.replace('w1', '1')
         for t in TAGS:
             ms = [x.format(f=f) for x in t.split('+')]; d = Dict(F, name, ms[0], merge); assert all(F.emb(m)[k] == F.emb(ms[0])[k] for m in ms for k in ('ck', 'qk', 'ek')); S = sum(d.sims(get(m), how) for m in ms) / len(ms)
-            g = [d.guard(get(m), how, bonus) for m in ms[:1] if len(ms) == 1 and 'g' in F.emb(m)]; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.pno, g[0] if g else {}, d.qw)
+            g = [d.guard([get(m) for m in ms], how, bonus)] if all('g' in F.emb(m) for m in ms) else []; out[nm, t] = (d.rank(S, bonus), d.old, d.no, d.signer, d.ng, d.pno, g[0] if g else {}, d.qw)
     return out
 
 
@@ -22,12 +22,13 @@ if __name__ == '__main__':
     with ProcessPoolExecutor(min(5, len(FO))) as p: R = list(p.map(one, [(D, f, TAGS) for f in FO]))
     print(f'== folds {FO}  Top-1/5/10' + ' (開發考法：藏起 20% 的詞)' * HOLD)
     for nm, *_ in ROWS:
-        ref = None
+        ref = gref = None
         for t in TAGS:
             r, old, no, sg, wd = (np.concatenate([x[nm, t][i] for x in R]) for i in (0, 1, 2, 3, 7)); ng, pno = (np.mean([x[nm, t][i] for x in R]) for i in (4, 5)); s = f'{nm:8s} {ng:4.0f}條 {t:14s} | 考題 {P(r)} | 沒範例 {P(r[no])}' + (f' | 新詞 {P(r[~old])}' if (~old).any() else '') + (f' | 等機率 {even(r, no, pno)}' if pno > .2 else '')
-            for k, n in (('daily', '日常'), ('k42', 'Knee42')):
+            for k, n in (('daily', '日常'), ('k42', 'Knee42'), ('moe', '教育部')):
                 g = [x[nm, t][6][k] for x in R if k in x[nm, t][6]]
-                if g: s += f' | {n} {P(np.concatenate(g))}'
-            if ref is not None: s += ' | 差 ' + ' '.join('%+.1f(%+.1f~%+.1f)' % paired(ref, r, sg, j) for j in (1, 5, 10)) + ' 沒範例(依詞) ' + ' '.join('%+.1f(%+.1f~%+.1f)' % paired(ref[no], r[no], wd[no], j) for j in (1, 5, 10))
-            else: ref = r
+                if sum(map(len, g)): s += f' | {n} {P(np.concatenate(g))}'
+                gm = np.concatenate(g) if sum(map(len, g)) else None
+            if ref is not None: f4 = lambda a, b, g: ' '.join('%+.1f(%+.1f~%+.1f)' % paired(a, b, g, j) for j in (1, 5, 10, 0)); s += '\n         差（前1/5/10名、平均倒數排名） ' + f4(ref, r, sg) + ' | 沒範例(依詞) ' + f4(ref[no], r[no], wd[no]) + (' | 教育部 ' + f4(gref, gm, np.arange(len(gm))) if gm is not None and gref is not None else '')
+            else: ref, gref = r, gm
             print(s, flush=True)

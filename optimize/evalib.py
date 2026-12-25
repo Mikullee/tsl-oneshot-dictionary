@@ -126,18 +126,30 @@ class Dict:
 
     def sims(s, z, how='mix', Q=None):
         """Query x entry. 1shot: demonstration only | centre: demonstration x2 + example clips | mix: half centre, half nearest example clip
-        std: like mix with demonstration x3, for whitened vectors (Fold.white) = the standard since 2026-12-25."""
-        Q = z['q'][s.qi] if Q is None else Q; C = Q @ s.rows(z, how != '1shot', 3. if how == 'std' else 2.).T
+        std: like mix with demonstration x3, for whitened vectors (Fold.white): good on corpus questions, bad on home recordings
+        gain: examples can only help (below), for whitened vectors = the standard since 2026-12-25 noon."""
+        Q = z['q'][s.qi] if Q is None else Q
+        if how == 'gain': return s.gain(z, Q)
+        C = Q @ s.rows(z, how != '1shot', 3. if how == 'std' else 2.).T
         if how not in ('mix', 'std'): return C
         K = gmax(Q @ z['e'][s.m].T, s._e, len(s.ws))[:, s.lab]; return np.where(K > -1, .5 * C + .5 * K, C)
+
+    def gain(s, z, Q, a=.85, lam=None, K=60):
+        """Demonstration + a x what the example clips add (mean of nearest clip and centre, never negative). All examples come from one studio: a question filmed
+        at home is less similar to them, and averaging would push the right word below words without examples. Entries without examples get lam x the gain that
+        the K entries with the most similar demonstrations got for this question (about zero for home recordings); lam is smaller when most entries have none."""
+        lam = (2. if s.pno < .3 else .5) if lam is None else lam; nb = len(s.vi); has = s.nex > 0; dem = np.arange(len(s.lab)) < nb; D = np.full((len(Q), len(s.lab)), -9., np.float32); D[:, :nb] = Q @ z['c'][s.vi].T
+        c = np.zeros((len(s.ws), z['c'].shape[1]), np.float32); np.add.at(c, s.el, z['e'][s.m]); c /= np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-6)
+        X = (gmax(Q @ z['e'][s.m].T, s._e, len(s.ws)) + Q @ c.T)[:, s.lab] / 2; g = np.maximum(X - D, 0); top = np.argpartition(-np.where(has & dem, D, -9), K, axis=1)[:, :K]; m = np.take_along_axis(g, top, 1).mean(1, keepdims=True)
+        return np.where(has & dem, D + a * g, np.where(has, X - (1 - a) * m, D + lam * a * m))
 
     def rank(s, S, bonus=0., y=None):
         """bonus: added to entries that have no example clip. Best entry of a word group counts. y: right word group of each query."""
         y = s.y if y is None else y; G = gmax((S + bonus * (s.nex == 0)).astype(np.float32), s._g, s.ng); return (G >= G[np.arange(len(y)), y][:, None]).sum(1)
 
-    def guard(s, z, how='mix', bonus=0.):
-        """Team members' own recordings (ordinary rooms): set name -> ranks, signers."""
-        f = {w: g for w, g in zip((s.ws[i] for i in s.lab), s.gl)}; k = [x.split('|') for x in z['gk']]; r = s.rank(s.sims(z, how, z['g']), bonus, np.array([f[x[1]] for x in k])); t = np.array([x[0] for x in k]); return {n: r[t == n] for n in ('daily', 'k42')}
+    def guard(s, zs, how='mix', bonus=0.):
+        """Never trained on: team members at home (daily, k42) and the Ministry of Education dictionary (moe, test only; some signs differ from the CCU demonstration). zs: one or more models (similarities are averaged). set name -> ranks."""
+        f = {w: g for w, g in zip((s.ws[i] for i in s.lab), s.gl)}; assert all(z['gk'] == zs[0]['gk'] for z in zs); k = [x.split('|') for x in zs[0]['gk']]; i = [i for i, x in enumerate(k) if x[1] in f]; k = [k[a] for a in i]; r = s.rank(sum(s.sims(z, how, z['g'][i]) for z in zs) / len(zs), bonus, np.array([f[x[1]] for x in k])); t = np.array([x[0] for x in k]); return {n: r[t == n] for n in ('daily', 'k42', 'moe')}
 
 
 P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if len(r) else '-'
@@ -145,6 +157,6 @@ even = lambda r, no, pno: '/'.join(f'{100 * ((1 - pno) * (r[~no] <= j).mean() + 
 
 
 def paired(a, b, groups, j=1, it=4000, seed=0):
-    """Change in top-j (points) from a to b with a 95% interval, resampling whole people (or words)."""
-    x = (b <= j) * 1. - (a <= j); u, i = np.unique(groups, return_inverse=True); n = np.bincount(i); d = np.bincount(i, x); k = np.random.default_rng(seed).integers(0, len(u), (it, len(u)))
-    lo, hi = np.percentile(100 * d[k].sum(1) / n[k].sum(1), [2.5, 97.5]); return 100 * x.mean(), lo, hi
+    """Change in top-j (points) from a to b with a 95% interval, resampling whole people (or words). j=0: change in 100 x mean 1/rank, notices small shifts better."""
+    x = 100. / b - 100. / a if j == 0 else 100. * (b <= j) - 100. * (a <= j); u, i = np.unique(groups, return_inverse=True); n = np.bincount(i); d = np.bincount(i, x); k = np.random.default_rng(seed).integers(0, len(u), (it, len(u)))
+    lo, hi = np.percentile(d[k].sum(1) / n[k].sum(1), [2.5, 97.5]); return x.mean(), lo, hi

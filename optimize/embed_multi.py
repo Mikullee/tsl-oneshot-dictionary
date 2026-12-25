@@ -1,7 +1,7 @@
 """Embeddings for many checkpoints in one pass: decoding and the frozen front (blocks 0-7) are shared.
 Run from ~/oneshot-tsl (read only). usage: outdir tag:fold:ckpt ... ('cv' = the five fold models + original model as 'base')
 ckpt: a.pt | a.pt+b.pt (average of weights) | ...@0.7 (0.7 of the way from the original weights to the fine-tuned ones). env VIEW: std | hands (views.py)
-env KIND: q,ccu,qx,tr,trx,g (g = team members' own recordings of dictionary words, never trained on: a guard against getting worse in ordinary rooms). Formal-test signers are never embedded as queries.
+env KIND: q,ccu,qx,tr,trx,g (g = never trained on: team members' own recordings, a guard against getting worse in ordinary rooms, and 600 videos of the Ministry of Education dictionary, test only: other people, mostly words with one demonstration). Formal-test signers are never embedded as queries.
 env HOLD=1: development run (ft5.py hold=1): hidden words give no example clips but extra questions (h)."""
 import sys,os,csv,json,time,copy,queue,threading,collections,numpy as np,torch
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +12,7 @@ F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(int(os.environ.get('K','8')))
 for a in sys.argv[2:]: S+=[(str(k),k,f'ft/cv{k}_ep4.pt') for k in range(5)]+[('base',-1,None)] if a=='cv' else [(lambda t,f,c:(t,int(f),c))(*a.split(':',2))]
 tails={}; st0=E.state()
 def weights(c):
-    c,_,al=c.partition('@'); L=[torch.load(x,map_location='cpu',weights_only=True) for x in c.split('+')]; s={n:sum(l[n].float() for l in L)/len(L) for n in L[0]}; return {n:torch.lerp(st0[n].float(),v,float(al)) for n,v in s.items()} if al else s
+    c,_,al=c.partition('@'); L=[torch.load(x,map_location='cpu',weights_only=True) for x in c.split('+')]; s={n:sum(l[n].float() for l in L)/len(L) for n in L[0] if n in st0}; return {n:torch.lerp(st0[n].float(),v,float(al)) for n,v in s.items()} if al else s
 for t,f,c in S:
     if c: E.load(weights(c))
     else: E.load(st0)
@@ -33,7 +33,7 @@ CP=len(S)<=3; front=torch.compile(lambda x:front_(x)[0]) if CP else (lambda x:fr
 torch.cuda.empty_cache(); need=collections.defaultdict(dict); item={}   # key -> {tag: with mirror?}
 def want(t,n,it,key,fl): need[n+'|'+key].setdefault(t,(n,fl)); item[n+'|'+key]=it
 K42={'K42_29':'台北','K42_32':'台中','K42_33':'台南','K42_34':'高雄','K42_36':'宜蘭','K42_37':'花蓮','K42_04':'謝謝','K42_05':'對不起','K42_06':'再見','K42_12':'可以','K42_13':'不可以'}
-GD=[(f"daily|{x['word']}|{x['signer']}|{x['key']}",(f"bigq/vid/{x['key']}.mp4",f"dw/bigq/{x['key']}.npz",1)) for x in J('bigq/list.json') if x['src']=='daily' and x['word'] in WI]+[(f"k42|{K42[r['label_id']]}|{r['signer_id']}|{r['sample_id']}",(f"k42_small/{r['sample_id']}.mp4",f"dw/k42t/{r['sample_id']}.npz",1)) for r in csv.DictReader(open('k42_manifest.csv',encoding='utf-8-sig')) if K42.get(r['label_id']) in WI and os.path.exists(f"dw/k42t/{r['sample_id']}.npz")]
+GD=[(f"daily|{x['word']}|{x['signer']}|{x['key']}",(f"bigq/vid/{x['key']}.mp4",f"dw/bigq/{x['key']}.npz",1)) for x in J('bigq/list.json') if x['src']=='daily' and x['word'] in WI]+[(f"moe|{x['word']}|moe|{x['key']}",(f"bigq/vid/{x['key']}.mp4",f"dw/bigq/{x['key']}.npz",1)) for x in J('bigq/list.json') if x['src']=='moe']+[(f"k42|{K42[r['label_id']]}|{r['signer_id']}|{r['sample_id']}",(f"k42_small/{r['sample_id']}.mp4",f"dw/k42t/{r['sample_id']}.npz",1)) for r in csv.DictReader(open('k42_manifest.csv',encoding='utf-8-sig')) if K42.get(r['label_id']) in WI and os.path.exists(f"dw/k42t/{r['sample_id']}.npz")]
 itx=lambda x:(f"mocx/vid/{x['key']}.mp4",f"dw/mocx/{x['key']}.npz",1)
 for t,f,c in S:
     if 'ccu' in KIND: [want(t,'ccu',item_dict(v),v,1) for v in CC]

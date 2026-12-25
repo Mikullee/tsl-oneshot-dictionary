@@ -32,7 +32,7 @@ def mk(T):
         return x.float().mean(1) if SMN else T[-1](x)[:,0]
     return f
 with torch.no_grad(): RS=0 if SMN else tuple(int(v) for v in front_(torch.zeros(1,3,32,320 if VW=='strip' else 224,224).cuda())[1])
-CP=len(S)<=3; front=torch.compile(lambda x:front_(x)[0]) if CP else (lambda x:front_(x)[0]); tf={t:torch.compile(mk(T)) if CP else mk(T) for t,T in tails.items()}
+CP=len(S)<=3 and not SMN; front=torch.compile(lambda x:front_(x)[0]) if CP else (lambda x:front_(x)[0]); tf={t:torch.compile(mk(T)) if CP else mk(T) for t,T in tails.items()}
 torch.cuda.empty_cache(); need=collections.defaultdict(dict); item={}   # key -> {tag: with mirror?}
 def want(t,n,it,key,fl): need[n+'|'+key].setdefault(t,(n,fl)); item[n+'|'+key]=it
 K42={'K42_29':'台北','K42_32':'台中','K42_33':'台南','K42_34':'高雄','K42_36':'宜蘭','K42_37':'花蓮','K42_04':'謝謝','K42_05':'對不起','K42_06':'再見','K42_12':'可以','K42_13':'不可以'}

@@ -17,6 +17,8 @@ class Block(nn.Module):
     def __init__(s, i):
         super().__init__(); st = sum(i > e for e in ENDS); d = 96 << st; new = i - 1 in ENDS; d0 = d // 2 if new else d; s.h, s.q = 1 << st, 4 if i in POOL else 1; s.win = 64 // 4 ** sum(i >= p for p in POOL); s.local = i <= ENDS[1] + 1
         s.norm1, s.qkv, s.out, s.norm2, s.fc1, s.fc2 = LN(d0), nn.Linear(d0, 3 * d), nn.Linear(d, d), LN(d), nn.Linear(d, 4 * d), nn.Linear(4 * d, d); s.proj = nn.Linear(d0, d) if new else None; s.drop_path = nn.Identity()
+    def att(s, *t):   # windows go into the batch: with five axes PyTorch falls back to the slow attention that stores every pair of patches
+        B, h, nw, _, c = t[0].shape; q, k, v = (a.transpose(1, 2).reshape(B * nw, h, -1, c) for a in t); return F.scaled_dot_product_attention(q, k, v).view(B, nw, h, -1, c).transpose(1, 2)
     def forward(s, x, r=0):
         n = s.norm1(x); B = len(x)
         if s.proj is not None:
@@ -24,7 +26,7 @@ class Block(nn.Module):
             if s.q > 1: x = x.view(B, s.q, -1, x.shape[-1]).amax(1)
         nw = n.shape[1] // (s.q * s.win) if s.local else 1; D = x.shape[-1]; q, k, v = s.qkv(n).reshape(B, -1, nw, 3, s.h, D // s.h).permute(3, 0, 4, 2, 1, 5)
         if s.q > 1: q = q.reshape(B, s.h, nw, s.q, -1, D // s.h).amax(3)
-        x = x + s.drop_path(s.out(F.scaled_dot_product_attention(q, k, v).transpose(1, 3).reshape(B, -1, D))); return x + s.drop_path(s.fc2(F.gelu(s.fc1(s.norm2(x))))), r
+        x = x + s.drop_path(s.out(s.att(q, k, v).transpose(1, 3).reshape(B, -1, D))); return x + s.drop_path(s.fc2(F.gelu(s.fc1(s.norm2(x))))), r
 
 
 class Net(nn.Module):

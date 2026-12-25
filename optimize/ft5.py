@@ -106,7 +106,8 @@ def tail_(x):
     if SMN: return x.float().mean(1), None
     x = E.m.norm3(x); return x[:, 0], G(x[:, 1:].unflatten(1, (r[0], r[1] * r[2]))) if G else None
 with torch.no_grad(): _, RS = front_(torch.zeros(1, 3, 32, 320 if A['strip'] else 224, 224).cuda()); RS = 0 if SMN else tuple(int(v) for v in RS)
-front, tail = torch.compile(lambda x: front_(x)[0]), torch.compile(tail_); pool = ThreadPoolExecutor(8)
+front, tail = (lambda x: front_(x)[0], tail_) if SMN else (torch.compile(lambda x: front_(x)[0]), torch.compile(tail_));   # tuning compiled kernels needs more memory than the shared card has left for the bigger network
+pool = ThreadPoolExecutor(8)
 PP = E.params() + [p for _, m in HD for p in m.parameters()]; opt = torch.optim.AdamW([{'params': list(m.parameters()), 'lr': A['lr'] * A['ld'] ** (len(E.mods) - 1 - i)} for i, m in enumerate(E.mods)] + [{'params': list(m.parameters()), 'lr': A['lrh']} for _, m in HD], A['lr'], weight_decay=A['wd'])
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S)))); scaler = torch.amp.GradScaler('cuda', init_scale=1024); em = [p.detach().clone() for p in PP]
 

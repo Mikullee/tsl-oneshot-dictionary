@@ -132,7 +132,8 @@ class Fold:
         return s.cache[tag, lam]
 
     def words(s, name, ek):
-        """1000 | +corpus | +ccu | all. Corpus words need two training people and must not be gesture labels."""
+        """1000 | +corpus | +ccu | all | main (user decision 2026-12-25: of all, only words with a clip by somebody besides the one who shows it, MAIN; the rest is shown apart as less certain results). Corpus words need two training people and must not be gesture labels."""
+        if name == 'main': return [w for w in s.words('all', ek) if MAIN(w)]
         g = collections.defaultdict(set)
         for k in ek: g[s.T[k]['word']].add(s.T[k]['signer'])
         corp = {w for w in g if len(g[w]) > 1 and w not in CCU and w not in VOC and not gesture(w)}
@@ -210,6 +211,11 @@ P = lambda r: '/'.join(f'{100 * (r <= j).mean():.1f}' for j in (1, 5, 10)) if le
 GB = np.array([0, 1, 2, 4, 10])                                                # words with 0 | 1 | 2-3 | 4-9 | 10+ example clips
 _n = collections.Counter(x['word'] for x in [*MW.values(), *MX.values()] if x['signer'] not in FORMAL and x['end'] - x['start'] >= .3)   # clips in the finished dictionary: everybody outside the formal test
 NX = {w: sum(_n[a] for a in {w} | {a for k in VOC.get(w) or CCU.get(w, ()) for v in (k, *SIGNS['same'][k]) for a in NAMES[v]}) for w in ALLW}   # the same, clips of the sign under all its names
+
+WHO = collections.defaultdict(set)
+for x in [*MW.values(), *MX.values()]:
+    if x['signer'] not in FORMAL and x['end'] - x['start'] >= .3: WHO[x['word']].add(x['signer'])
+MAIN = lambda w: NX[w] > 0 if w in VOC or w in CCU else len(WHO[w]) > 1   # a word without a demonstration needs clips of two people: one shows it, the other is the example. Formal-test people do not count
 
 
 def fair_weights(words, nex, ws):

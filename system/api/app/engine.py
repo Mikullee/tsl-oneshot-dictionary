@@ -1,6 +1,7 @@
 """辨識引擎：手語片段 → 768 維向量 → 和字典比對 → 前 10 名。
 
-前處理與訓練時相同：依兩肩位置裁切成 224×224、每秒 15 格、裁掉手放下的頭尾。
+前處理與訓練時相同：依兩肩位置裁切成 224×224、裁掉手放下的頭尾。字典示範每秒 15 格；
+使用者的手語打得比較快，所以依長短每秒 15～24 格（pace），鏡頭或手機給不到這麼多時，有多少用多少。
 字典（每支示範影片的向量）由資料庫載入，新增詞彙後呼叫 load_dictionary() 即可生效。
 模型資料夾有 dictionary_site.npz 時（optimize/build_site.py 產生）：比對前先校正向量（乘 W，讓因人而異的差別影響變小），
 意思相同的詞合成一列。沒有這個檔就和原本一樣。
@@ -23,6 +24,11 @@ STD = torch.tensor([62.07248248, 62.94645644, 61.42221137]).view(1, 3, 1, 1, 1)
 def windows(n, length=WINDOW, stride=8):
     """長片段切成多個 32 格的視窗，向量取平均"""
     return [0] if n <= length else sorted(set(range(0, n - length + 1, stride)) | {n - length})
+
+
+def pace(sec, camera, length=WINDOW):
+    """使用者的片段每秒取幾格：1.3 秒以內 24 格，更長的剛好放滿一個視窗，最少 15 格；不超過鏡頭實際給的（camera）"""
+    return max(FPS, min(24.0, max(FPS, length / max(sec, 1e-6)), camera))
 
 
 def geometry(shoulders, wrists):
@@ -106,7 +112,7 @@ class Engine:
     # ── 向量 ──
     @torch.inference_mode()
     def embed(self, clip):
-        """clip: (T, 224, 224, 3) RGB uint8，每秒 15 格"""
+        """clip: (T, 224, 224, 3) RGB uint8"""
         n = len(clip)
         x = np.stack([clip[np.minimum(np.arange(a, a + WINDOW), n - 1)] for a in windows(n)])
         out = []
@@ -149,8 +155,9 @@ class Engine:
 
     # ── 前處理 ──
     @staticmethod
-    def frames(items):
-        """items: [{t, img(JPEG bytes), sh, wr}] → 15 fps、裁切後的畫面；失敗時回傳 (None, 原因)"""
+    def frames(items, dense=False):
+        """items: [{t, img(JPEG bytes), sh, wr}] → 裁切後的畫面；失敗時回傳 (None, 原因)。
+        dense：使用者打的手語（每秒 15～24 格），否則每秒 15 格（字典示範）"""
         imgs = [f for f in items if f["img"] is not None]
         if len(imgs) < 3:
             return None, "畫面太少"
@@ -161,17 +168,25 @@ class Engine:
         g = geometry(np.stack([f["sh"] for f in chosen]), np.stack([f["wr"] for f in chosen]))
         if g is None:
             return None, "看不到兩邊肩膀"
+        pick = pick[g[3]:g[4]]
+        if dense:
+            sec = len(pick) / FPS
+            rate = pace(sec, (len(t) - 1) / max(t[-1] - t[0], 1e-6))
+            if rate > FPS:                    # 同一段時間改取多一點畫面
+                a = t[0] + g[3] / FPS
+                want = np.linspace(a, min(a + sec - 1 / rate, t[-1]), max(3, int(round(sec * rate))))
+                pick = np.abs(t[None] - want[:, None]).argmin(1)
         cache = {}
-        for i in pick[g[3]:g[4]]:
+        for i in pick:
             if i not in cache:
                 im = cv2.imdecode(np.frombuffer(imgs[i]["img"], np.uint8), cv2.IMREAD_COLOR)
                 if im is None:
                     return None, "畫面格式錯誤"
                 cache[i] = crop(im, g)
-        return np.stack([cache[i] for i in pick[g[3]:g[4]]]), None
+        return np.stack([cache[i] for i in pick]), None
 
     def predict(self, items, k=10):
-        clip, err = self.frames(items)
+        clip, err = self.frames(items, dense=True)
         if clip is None:
             return None, err, 0
         return self.top(self.embed(clip), k), None, len(clip)

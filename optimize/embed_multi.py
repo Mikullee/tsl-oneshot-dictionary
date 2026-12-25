@@ -1,6 +1,7 @@
 """Embeddings for many checkpoints in one pass: decoding and the frozen front (blocks 0-7) are shared.
 Run from ~/oneshot-tsl (read only). usage: outdir tag:fold:ckpt ... ('cv' = the five fold models + original model as 'base')
 ckpt: a.pt | a.pt+b.pt (average of weights) | ...@0.7 (0.7 of the way from the original weights to the fine-tuned ones). env VIEW: std | hands | strip (both hands magnified under the picture) (views.py)
+env NET=sm: networks that started from SignMatch (hiera.py; K = trained blocks).
 env FPS=1: corpus clips from the 30 fps crops (crops_raw.py) at 24 pictures per second (crops.pace), as ft5.py fps=1
 env KIND: q,ccu,qx,tr,trx,g (g = never trained on: team members' own recordings, a guard against getting worse in ordinary rooms, and 600 videos of the Ministry of Education dictionary, test only: other people, mostly words with one demonstration). Formal-test signers are never embedded as queries.
 env HOLD=1: development run (ft5.py hold=1): hidden words give no example clips but extra questions (h)."""
@@ -9,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; H=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=['tools',H]; from ftlib import *; import fastattn; VW=os.environ.get('VIEW','std'); fastattn.patch('extend' if VW=='strip' else 'stretch'); from evalib import held, held_clips, HOLD; from views import GEOM, tracks, cells, strip; from crops import Crops, SZ, MG, pace; FPS=int(os.environ.get('FPS','0')); C30=[Crops(os.path.dirname(H)+'/prep',n) for n in ['moc30']+['moc30_cells']*(VW=='strip')] if FPS else None; GM=GEOM['std' if VW=='strip' else VW]
 O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx,g'+',h'*HOLD).split(',')
 TS={x['signer'] for x in J('split.json')['test']}; X=[x for x in J('mocx/list.json') if x['end']-x['start']>=.3]; CC=[x['key'] for x in J('ccu_videos.json') if os.path.exists(f"dw/ccu/{x['key']}.npz")]
-F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(int(os.environ.get('K','8'))); S=[]
+F=[J(f'cv/fold{k}.json') for k in range(5)]; SMN=os.environ.get('NET')=='sm'; KT=int(os.environ.get('K','8')); import hiera; NBL=hiera.NB if SMN else 16; E=hiera.Enc(KT,os.path.dirname(H)+'/'+hiera.W) if SMN else Enc(KT); S=[]
 for a in sys.argv[2:]: S+=[(str(k),k,f'ft/cv{k}_ep4.pt') for k in range(5)]+[('base',-1,None)] if a=='cv' else [(lambda t,f,c:(t,int(f),c))(*a.split(':',2))]
 tails={}; st0=E.state()
 def weights(c):
@@ -18,18 +19,19 @@ for t,f,c in S:
     if c: E.load(weights(c))
     else: E.load(st0)
     tails[t]=copy.deepcopy(torch.nn.ModuleList(E.mods)).requires_grad_(False)
-NF=16-int(os.environ.get('K','8')); FM=copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed,*E.m.blocks[:NF]])).half(); CT=E.m.cls_token.detach().half(); E.m.cpu(); RS=None
+NF=NBL-KT; FM=copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed,*E.m.blocks[:NF]])).half(); CT=None if SMN else E.m.cls_token.detach().half(); E.m.cpu(); RS=None
 def front_(x):
-    y,r=FM[0](x.half()); y=torch.cat((CT.expand(len(y),-1,-1),y),1)
+    y,r=FM[0](x.half())
+    if not SMN: y=torch.cat((CT.expand(len(y),-1,-1),y),1)
     for b in FM[1:]: y,r=b(y,r)
     return y,r
 def mk(T):
     def f(x):
         r=RS; x=x.float()
-        for b in T[:-1]: x,r=b(x,r)
-        return T[-1](x)[:,0]
+        for b in T if SMN else T[:-1]: x,r=b(x,r)
+        return x.float().mean(1) if SMN else T[-1](x)[:,0]
     return f
-with torch.no_grad(): RS=tuple(int(v) for v in front_(torch.zeros(1,3,32,320 if VW=='strip' else 224,224).cuda())[1])
+with torch.no_grad(): RS=0 if SMN else tuple(int(v) for v in front_(torch.zeros(1,3,32,320 if VW=='strip' else 224,224).cuda())[1])
 CP=len(S)<=3; front=torch.compile(lambda x:front_(x)[0]) if CP else (lambda x:front_(x)[0]); tf={t:torch.compile(mk(T)) if CP else mk(T) for t,T in tails.items()}
 torch.cuda.empty_cache(); need=collections.defaultdict(dict); item={}   # key -> {tag: with mirror?}
 def want(t,n,it,key,fl): need[n+'|'+key].setdefault(t,(n,fl)); item[n+'|'+key]=it

@@ -17,7 +17,7 @@ sys.path[:0] = ['tools', os.path.dirname(os.path.abspath(__file__))]
 from ftlib import *; import fastattn
 from crops import Crops, SZ, MG, pace; from views import strip; from scene import Scene, is_green; from evalib import held, held_clips, FORMAL, MERGE, NAMES, same_signs; from banks import Attr
 name, fold, O = sys.argv[1:4]
-A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0., cut=0., turn=0., dp=0., tok=0., Tt=.05, D=128, heads=2, lrh=1e-3, txt=0., Tx=.07, attr=0., strip=0, fps=0)   # fps=1: corpus clips from the 30 fps crops (crops_raw.py), shown at 24 pictures per second (crops.pace); strip=1: both hands magnified under the picture (224 x 320, views.py; crops.py --view=cells must have run); bg / cl: new background / shirt colour, fast: speed up demonstrations, cut: drop up to 30% at each end of demonstrations, turn: squeeze demonstrations sideways like a turned body, rough: dropped frames, low resolution, patches (share of clips); dp: stochastic depth; tok: weight of moment matching; txt: weight of finding the entry by its description; hold=1: development run, 20% of the words get no corpus clips
+A = dict(k=8, lr=1e-4, ld=1., steps=3000, T=.07, xw=1., bal=.5, gce=.5, cap=60, gb=3.3, seed=0, ema=.995, Bq=28, Bd=20, mb=4, ref=500, hold=0, mon=240, lim=0, bg=0., cl=0., wd=.05, init='', view='', fast=0., rough=0., cut=0., turn=0., dp=0., tok=0., Tt=.05, D=128, heads=2, lrh=1e-3, net='logos', txt=0., Tx=.07, attr=0., strip=0, fps=0)   # net=sm: start from SignMatch instead of Logos (hiera.py; k = trained blocks of 24); fps=1: corpus clips from the 30 fps crops (crops_raw.py), shown at 24 pictures per second (crops.pace); strip=1: both hands magnified under the picture (224 x 320, views.py; crops.py --view=cells must have run); bg / cl: new background / shirt colour, fast: speed up demonstrations, cut: drop up to 30% at each end of demonstrations, turn: squeeze demonstrations sideways like a turned body, rough: dropped frames, low resolution, patches (share of clips); dp: stochastic depth; tok: weight of moment matching; txt: weight of finding the entry by its description; hold=1: development run, 20% of the words get no corpus clips
 for z in sys.argv[4:]: a, b = z.split('='); A[a] = type(A[a])(b)
 print(A, flush=True); k, T, MB, S = A['k'], A['T'], A['mb'], A['steps']; fastattn.patch('extend' if A['strip'] else 'stretch'); torch.manual_seed(A['seed']); R = random.Random(A['seed']); rn = np.random.default_rng(A['seed'])
 torch.cuda.set_per_process_memory_fraction(A['gb'] / (torch.cuda.get_device_properties(0).total_memory / 2**30)); N = lambda x: torch.nn.functional.normalize(x.float(), dim=-1)
@@ -76,11 +76,14 @@ def clean(p, demo):   # what the finished system will see (centre window)
 
 
 # ---- model: frozen part as a compiled half-precision copy, trainable part compiled; batches always hold mb clips
-E = Enc(k); nf = 16 - k
+SMN = A['net'] == 'sm'
+if SMN: import hiera; assert not (A['strip'] or A['tok']); E = hiera.Enc(k, f'{O}/{hiera.W}'); nf = hiera.NB - k
+else: E = Enc(k); nf = 16 - k
 if A['init']: E.load(torch.load(A['init'], map_location='cpu', weights_only=True))
-FM = copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed, *E.m.blocks[:nf]])).half(); CT = E.m.cls_token.detach().half(); E.m.blocks[:nf].cpu(); RS = None
+FM = copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed, *E.m.blocks[:nf]])).half(); CT = None if SMN else E.m.cls_token.detach().half(); E.m.blocks[:nf].cpu(); RS = None
 def front_(x):
-    y, r = FM[0](x.half()); y = torch.cat((CT.expand(len(y), -1, -1), y), 1)
+    y, r = FM[0](x.half())
+    if not SMN: y = torch.cat((CT.expand(len(y), -1, -1), y), 1)
     for b in FM[1:]: y, r = b(y, r)
     return y, r
 class Looks(torch.nn.Module):   # every moment: a few learned looks at the patches, projected and joined
@@ -100,8 +103,9 @@ if A['dp']:
 def tail_(x):
     r = RS; x = x.float()
     for b in E.m.blocks[nf:]: x, r = b(x, r)
+    if SMN: return x.float().mean(1), None
     x = E.m.norm3(x); return x[:, 0], G(x[:, 1:].unflatten(1, (r[0], r[1] * r[2]))) if G else None
-with torch.no_grad(): _, RS = front_(torch.zeros(1, 3, 32, 320 if A['strip'] else 224, 224).cuda()); RS = tuple(int(v) for v in RS)
+with torch.no_grad(): _, RS = front_(torch.zeros(1, 3, 32, 320 if A['strip'] else 224, 224).cuda()); RS = 0 if SMN else tuple(int(v) for v in RS)
 front, tail = torch.compile(lambda x: front_(x)[0]), torch.compile(tail_); pool = ThreadPoolExecutor(8)
 PP = E.params() + [p for _, m in HD for p in m.parameters()]; opt = torch.optim.AdamW([{'params': list(m.parameters()), 'lr': A['lr'] * A['ld'] ** (len(E.mods) - 1 - i)} for i, m in enumerate(E.mods)] + [{'params': list(m.parameters()), 'lr': A['lrh']} for _, m in HD], A['lr'], weight_decay=A['wd'])
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / (.08 * S)) * .5 * (1 + math.cos(math.pi * min(1, s / S)))); scaler = torch.amp.GradScaler('cuda', init_scale=1024); em = [p.detach().clone() for p in PP]

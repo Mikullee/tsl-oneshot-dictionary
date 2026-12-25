@@ -133,6 +133,7 @@ class Fold:
 
     def words(s, name, ek):
         """1000 | +corpus | +ccu | all | main (user decision 2026-12-25: of all, only words with a clip by somebody besides the one who shows it, MAIN; the rest is shown apart as less certain results). Corpus words need two training people and must not be gesture labels."""
+        if name == 'site': return [w for w in s.words('main', ek) if w in VOC or w in CCU]   # website version: main words with a demonstration that can be shown
         if name == 'main': return [w for w in s.words('all', ek) if MAIN(w)]
         g = collections.defaultdict(set)
         for k in ek: g[s.T[k]['word']].add(s.T[k]['signer'])

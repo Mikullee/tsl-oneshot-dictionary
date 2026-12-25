@@ -1,10 +1,10 @@
 """Embeddings for many checkpoints in one pass: decoding and the frozen front (blocks 0-7) are shared.
 Run from ~/oneshot-tsl (read only). usage: outdir tag:fold:ckpt ... ('cv' = the five fold models + original model as 'base')
-env KIND: q,ccu,qx,tr,trx. Formal-test signers are never embedded as queries."""
-import sys,os,json,time,copy,queue,threading,collections,numpy as np,torch
+env KIND: q,ccu,qx,tr,trx,g (g = team members' own recordings of dictionary words, never trained on: a guard against getting worse in ordinary rooms). Formal-test signers are never embedded as queries."""
+import sys,os,csv,json,time,copy,queue,threading,collections,numpy as np,torch
 from concurrent.futures import ThreadPoolExecutor
 os.environ['PYTORCH_CUDA_ALLOC_CONF']='expandable_segments:True'; H=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=['tools',H]; from ftlib import *; import fastattn; fastattn.patch()
-O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx').split(',')
+O=sys.argv[1]; os.makedirs(O,exist_ok=True); torch.cuda.set_per_process_memory_fraction(3.3/(torch.cuda.get_device_properties(0).total_memory/2**30)); J=lambda p:json.load(open(p,encoding='utf-8')); KIND=os.environ.get('KIND','q,ccu,qx,tr,trx,g').split(',')
 TS={x['signer'] for x in J('split.json')['test']}; X=[x for x in J('mocx/list.json') if x['end']-x['start']>=.3]; CC=[x['key'] for x in J('ccu_videos.json') if os.path.exists(f"dw/ccu/{x['key']}.npz")]
 F=[J(f'cv/fold{k}.json') for k in range(5)]; E=Enc(int(os.environ.get('K','8'))); S=[]
 for a in sys.argv[2:]: S+=[(str(k),k,f'ft/cv{k}_ep4.pt') for k in range(5)]+[('base',-1,None)] if a=='cv' else [(lambda t,f,c:(t,int(f),c))(*a.split(':',2))]
@@ -13,11 +13,27 @@ for t,f,c in S:
     if c: E.load(torch.load(c,map_location='cpu',weights_only=True))
     else: E.load(st0)
     tails[t]=copy.deepcopy(torch.nn.ModuleList(E.mods)).requires_grad_(False)
+NF=16-int(os.environ.get('K','8')); FM=copy.deepcopy(torch.nn.ModuleList([E.m.patch_embed,*E.m.blocks[:NF]])).half(); CT=E.m.cls_token.detach().half(); E.m.cpu(); RS=None
+def front_(x):
+    y,r=FM[0](x.half()); y=torch.cat((CT.expand(len(y),-1,-1),y),1)
+    for b in FM[1:]: y,r=b(y,r)
+    return y,r
+def mk(T):
+    def f(x):
+        r=RS; x=x.float()
+        for b in T[:-1]: x,r=b(x,r)
+        return T[-1](x)[:,0]
+    return f
+with torch.no_grad(): RS=tuple(int(v) for v in front_(torch.zeros(1,3,32,224,224).cuda())[1])
+CP=len(S)<=3; front=torch.compile(lambda x:front_(x)[0]) if CP else (lambda x:front_(x)[0]); tf={t:torch.compile(mk(T)) if CP else mk(T) for t,T in tails.items()}
 torch.cuda.empty_cache(); need=collections.defaultdict(dict); item={}   # key -> {tag: with mirror?}
 def want(t,n,it,key,fl): need[n+'|'+key].setdefault(t,(n,fl)); item[n+'|'+key]=it
+K42={'K42_29':'台北','K42_32':'台中','K42_33':'台南','K42_34':'高雄','K42_36':'宜蘭','K42_37':'花蓮','K42_04':'謝謝','K42_05':'對不起','K42_06':'再見','K42_12':'可以','K42_13':'不可以'}
+GD=[(f"daily|{x['word']}|{x['signer']}|{x['key']}",(f"bigq/vid/{x['key']}.mp4",f"dw/bigq/{x['key']}.npz",1)) for x in J('bigq/list.json') if x['src']=='daily' and x['word'] in WI]+[(f"k42|{K42[r['label_id']]}|{r['signer_id']}|{r['sample_id']}",(f"k42_small/{r['sample_id']}.mp4",f"dw/k42t/{r['sample_id']}.npz",1)) for r in csv.DictReader(open('k42_manifest.csv',encoding='utf-8-sig')) if K42.get(r['label_id']) in WI and os.path.exists(f"dw/k42t/{r['sample_id']}.npz")]
 itx=lambda x:(f"mocx/vid/{x['key']}.mp4",f"dw/mocx/{x['key']}.npz",1)
 for t,f,c in S:
     if 'ccu' in KIND: [want(t,'ccu',item_dict(v),v,1) for v in CC]
+    if 'g' in KIND: [want(t,'g',i,k,1) for k,i in GD]
     for g in(range(5) if f<0 else [f]):
         s=F[g]; ev=set(s['eval_signers'])
         if 'q' in KIND: [want(t,'q',item_moc(x['key']),x['key'],1) for x in s['test'] if x['signer'] not in TS]
@@ -26,7 +42,7 @@ for t,f,c in S:
         if 'tr' in KIND: [want(t,'tr',item_moc(x['key']),x['key'],0) for x in s['train']]
         if 'trx' in KIND: [want(t,'trx',itx(x),x['key'],0) for x in X if not set(x['unit_signers'])&ev]
 # one decode per clip
-C=collections.defaultdict(list); [C[item[k]].append(k) for k in need]; C=sorted(C.items(),key=lambda z:z[0][0].startswith('ccu')); print('models',list(tails),'clips',len(C),flush=True)
+C=collections.defaultdict(list); [C[item[k]].append(k) for k in need]; C=sorted(C.items(),key=lambda z:z[0][0].startswith('ccu')); C=C[:int(os.environ.get('LIM',10**9))]; print('models',list(tails),'clips',len(C),flush=True)
 def get(z):
     it=z[0]; g=geom(it[1]) if os.path.exists(it[1]) else None; return z,(frames(it[0],g,it[2]) if g else None)
 Q=queue.Queue(96)
@@ -39,18 +55,15 @@ def feed():
 threading.Thread(target=feed,daemon=True).start(); A=collections.defaultdict(lambda:np.zeros((2,768))); n=collections.Counter(); W=[]; own=[]; t0=time.time(); done=0
 @torch.no_grad()
 def flush():
-    with torch.autocast('cuda',dtype=torch.float16):
-        x,r=E.front(E.pre(np.stack(W)))
-        for t,T in tails.items():
-            ix=[i for i,(ks,fl) in enumerate(own) if any(t in need[k] and (not fl or need[k][t][1]) for k in ks)]
-            if not ix: continue
-            y,q=x[ix],r
-            for b in T[:-1]: y,q=b(y,q)
-            z=T[-1](y)[:,0].float().cpu().numpy()
-            for i,v in zip(ix,z):
-                ks,fl=own[i]
-                for k in ks:
-                    if t in need[k] and (not fl or need[k][t][1]): A[t,k][fl]+=v; n[t,k,fl]+=1
+    n_=len(W); x=front(E.pre(np.stack(W+[W[-1]]*(4-n_))))
+    for t in tails:
+        ix=[i for i,(ks,fl) in enumerate(own) if any(t in need[k] and (not fl or need[k][t][1]) for k in ks)]
+        if not ix: continue
+        with torch.autocast('cuda',dtype=torch.float16): z=tf[t](x if CP else x[ix]).float().cpu().numpy()
+        for j,i in enumerate(ix):
+            ks,fl=own[i]; j=i if CP else j
+            for k in ks:
+                if t in need[k] and (not fl or need[k][t][1]): A[t,k][fl]+=z[j]; n[t,k,fl]+=1
     W.clear(); own.clear()
 while (z:=Q.get()) is not None:
     (it,ks),x=z; done+=1
@@ -71,5 +84,5 @@ for t in tails:
         for i,k in enumerate(ks):
             for f in range(1+fl):
                 if n[t,k,f]: e[i,f]=A[t,k][f]/n[t,k,f]
-        p=f'{O}/{t}_{kd}.npz'; np.savez(p+'.tmp.npz',e=e,k=np.array([k.split('|')[1] for k in ks])); os.replace(p+'.tmp.npz',p)
+        p=f'{O}/{t}_{kd}.npz'; np.savez(p+'.tmp.npz',e=e,k=np.array([k.split('|',1)[1] for k in ks])); os.replace(p+'.tmp.npz',p)
 print('ALLDONE',flush=True)

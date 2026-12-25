@@ -1,17 +1,31 @@
-"""Same held-out clips, several checkpoints of one fold. usage: embdir fold tag...   Rows: 1000 words / all 3,632 words; one-shot and with extra examples."""
-import sys,json,re,os,collections,numpy as np
-D,F=sys.argv[1:3]; J=lambda p:json.load(open(p,encoding='utf-8')); bn=lambda n: re.sub(r'\(地名\)$','',re.sub(r'_[A-Z0-9]+$','',n.strip())).strip(); N=lambda x:x/np.linalg.norm(x,axis=-1,keepdims=True); mir=lambda e:N(N(e[:,0])+N(e[:,1]))
-V1=J('vocab1000.json'); own={x['word']:x['videos'] for x in V1}; fam=collections.defaultdict(set); [fam[bn(n)].add(x['key']) for x in J('ccu_videos.json') for n in x['names']]; s=J(f'cv/fold{F}.json'); T={x['key']:x for x in s['test']+s['train']}; T.update({x['key']:x for x in J('mocx/list.json')})
-def g(f,n): z=np.load(f'{D}/{f}_{n}.npz'); e,k=z['e'],z['k']; ok=np.isfinite(e).all((1,2)); return e[ok],k[ok]
-def cmax(S,l,n): o=np.full((n,len(S)),-9.,np.float32); np.maximum.at(o,l,S.T); return o.T
-P=lambda r:'/'.join(f'{100*(r<=j).mean():.1f}' for j in(1,5,10)); tw={x['word'] for x in s['train']}
-for tag in sys.argv[3:]:
-    c,ck=g(tag,'ccu'); c=mir(c); ci={k:i for i,k in enumerate(ck)}; q,qk=g(tag,'q'); q=mir(q); x,xk=g(tag,'qx'); x=mir(x); t,tk=g(tag,'tr'); u,uk=g(tag,'trx'); e=N(np.concatenate([t,u])[:,0]); ew=[T[k]['word'] for k in [*tk,*uk]]; sg=collections.defaultdict(set); [sg[w].add(T[k]['signer']) for w,k in zip(ew,[*tk,*uk])]; out=[tag]
-    for nm,ws in(('1000',sorted(own)),('3.6k',sorted(set(own)|set(fam)|{w for w in sg if len(sg[w])>1 and w not in fam}))):
-        id={w:i for i,w in enumerate(ws)}; pv=[(ci[k],id[w]) for w in ws for k in(own.get(w) or fam.get(w,())) if k in ci]; vi,vl=np.array(pv).T; m=[i for i,w in enumerate(ew) if w in id]; el=np.array([id[ew[i]] for i in m]); cen=np.zeros((len(ws),768)); np.add.at(cen,el,e[m]); n=np.bincount(el,minlength=len(ws)); has=np.array(sorted(set(el)-set(vl)),int); lab=np.concatenate([vl,has])
-        for how,PR,b in(('1shot',np.concatenate([c[vi],N(cen[has])]) if len(has) else c[vi],0),('+ex',N(np.concatenate([2*c[vi]+cen[vl],cen[has]])),.04)):
-            for qn,Q,K in(('old',q,qk),('new',x,xk)):
-                k=np.array([T[z]['word'] in id and (qn=='old' or T[z]['word'] not in own) for z in K]); 
-                if not k.any(): continue
-                S=cmax(Q[k]@PR.T,lab,len(ws))+b*(n==0); y=np.array([id[T[z]['word']] for z in K[k]]); r=(S>=S[np.arange(len(y)),y][:,None]).sum(1); un=np.array([T[z]['word'] not in tw for z in K[k]]); out.append(f'{nm} {how} {qn} {P(r)}'+(f' (untrained {P(r[un])})' if nm=='1000' else ''))
-    print('\n   '.join(out),flush=True)
+"""Same held-out clips, several checkpoints. usage: embdir folds tag...   ({f} in a tag = fold number; a+b = average the similarities of two models)
+One line per dictionary: Top-1/5/10 for the original 1,000-word questions, untrained words, questions about added words, and the guard set (team members at home)."""
+import sys, numpy as np
+from concurrent.futures import ProcessPoolExecutor
+from evalib import Fold, Dict, P, paired
+D, FO = sys.argv[1:3]; TAGS = sys.argv[3:]
+ROWS = [('1000 一支示範', '1000', 'none', '1shot', 0.), ('1000 舊計分', '1000', 'A', 'centre', .04), ('1000 新計分', '1000', 'A', 'mix', .05), ('+語料詞', '+corpus', 'A', 'mix', .05), ('全部', 'all', 'A', 'mix', 0.)]
+
+
+def one(f):
+    F = Fold(D, f); out = {}
+    for nm, name, merge, how, bonus in ROWS:
+        for t in TAGS:
+            ms = [x.format(f=f) for x in t.split('+')]; d = Dict(F, name, ms[0], merge); S = sum(d.sims(F.emb(m), how) for m in ms) / len(ms)
+            g = d.guard(F.emb(ms[0]), how, bonus) if len(ms) == 1 and 'g' in F.emb(ms[0]) else {}; out[nm, t] = (d.rank(S, bonus), d.old, d.unt, d.signer, d.ng, g)
+    return out
+
+
+if __name__ == '__main__':
+    with ProcessPoolExecutor(min(5, len(FO))) as p: R = list(p.map(one, FO))
+    print(f'== folds {FO}  Top-1/5/10')
+    for nm, *_ in ROWS:
+        ref = None
+        for t in TAGS:
+            r, old, unt, sg = (np.concatenate([x[nm, t][i] for x in R]) for i in range(4)); ng = int(np.mean([x[nm, t][4] for x in R])); s = f'{nm:10s} {ng:4d}條 {t:14s} | 原 {P(r[old])} | 沒訓練過 {P(r[old & unt])}' + (f' | 新詞 {P(r[~old])}' if (~old).any() else '')
+            for k, n in (('daily', '日常'), ('k42', 'Knee42')):
+                g = [x[nm, t][5][k] for x in R if k in x[nm, t][5]]
+                if g: s += f' | {n} {P(np.concatenate(g))}'
+            if ref is not None: s += ' | 差 ' + ' '.join('%+.1f(%+.1f~%+.1f)' % paired(ref[old], r[old], sg[old], j) for j in (1, 10))
+            else: ref = r
+            print(s, flush=True)

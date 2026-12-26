@@ -128,20 +128,21 @@ body:is([data-view="look"], [data-view="learn"]) header { position: absolute; in
 #topicWords { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 20px; margin: 0; }
 #topicWords button { justify-self: start; min-height: 60px; text-align: left; font: 700 clamp(24px, 2.3vw, 36px)/1.4 var(--serif); white-space: nowrap; border: 0; }
 
-/* 字典：左邊的分類跟著捲動停在畫面上，右邊一類一段 */
+/* 字典：左邊的分類一個畫面看得完、捲動時留著；右邊一格一個詞 */
 body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3; }
-#v-dict .side { min-height: 0; }
-#v-dict .side h1 { font-size: clamp(27px, 2.5vw, 38px); }
-#kinds { position: sticky; top: 16px; align-self: stretch; display: flex; flex-direction: column; max-height: calc(100dvh - 32px); margin: 22px 0 0 -18px; overflow-y: auto; scrollbar-width: thin; }
-#kinds .topic { flex: none; min-height: 44px; font-size: clamp(17px, 1.3vw, 21px); }
-#kinds .topic[aria-current] { background: var(--bg); }
-#dictNote { margin: 0; }
-#dictList section { padding: 34px 0 0; }
-#dictList h2 { display: flex; align-items: baseline; gap: 14px; padding-bottom: 8px; border-bottom: 2px solid var(--edge); font-size: clamp(25px, 2.2vw, 34px); }
-#dictList small { font: 400 16px/1.4 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: var(--soft); }
-#dictList .words { gap: 0 26px; }
-#dictList a { display: inline-flex; align-items: center; min-width: 44px; min-height: 46px; font-size: 20px; text-decoration: none; }
-@media (hover: hover) { #dictList a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 7px; } }
+#v-dict { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); }
+#v-dict .side { padding-block: 0; min-height: 100dvh; }
+.rail { position: sticky; top: 0; align-self: stretch; padding: 92px 0 24px; }
+#kinds { margin: 16px 0 0 -18px; }
+#kinds .topic { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: clamp(34px, 4.1dvh, 48px); padding-right: 24px; font-size: clamp(17px, 2dvh, 21px); }
+#kinds small { font: 400 15px/1 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: var(--soft); font-variant-numeric: tabular-nums; }
+#v-dict .main { padding-top: 92px; }
+#v-dict h1 { font-size: clamp(32px, 3vw, 46px); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; margin-top: 24px; }
+.tile { display: block; text-decoration: none; }
+.tile img { display: block; width: 100%; height: auto; aspect-ratio: 4/3; object-fit: cover; border-radius: 14px; background: var(--night); }
+.tile b { display: block; margin-top: 8px; font: 700 clamp(20px, 1.4vw, 24px)/1.35 var(--serif); }
+@media (hover: hover) { .tile:hover img { box-shadow: 0 0 0 4px var(--btn); } }
 
 /* 影片 */
 .player { position: relative; border-radius: 22px; overflow: hidden; background: var(--night); }
@@ -178,7 +179,13 @@ body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3;
 .turn b { display: inline-block; padding-bottom: 8px; font: 700 clamp(24px, 1.6vw, 32px)/1.4 var(--serif); }
 .turn .next { text-align: right; margin-left: auto; }
 #v-word .player video { max-height: calc(100dvh - 250px); }
-#wordTry { margin: 28px 0 36px; }
+#wordTry { margin: 24px 0 0; }
+.also { margin-top: 12px; font-size: clamp(18px, 1.15vw, 22px); color: var(--soft); }
+.also a { display: inline-flex; align-items: center; min-height: 44px; margin-left: 14px; font-weight: 700; color: var(--fg); text-decoration-color: var(--edge); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+#wordMore { align-self: stretch; margin-bottom: 26px; }
+#wordMore .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: clamp(28px, 4.5dvh, 48px) 0 0; }
+#wordMore .tile { padding: 0; border: 0; background: none; text-align: left; }
+#wordMore .tile span { display: block; margin-top: 6px; font-size: 17px; line-height: 1.4; color: var(--soft); }
 
 /* 鏡頭 */
 body[data-view="cam"][data-phase="go"] { --bg: #cfdae6; }
@@ -254,17 +261,21 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
   .see { align-items: flex-start; padding-inline: var(--pad); text-align: left; background-image: none; }
   .see .go { margin-top: 16px; }
   #wordKinds { column-gap: 0; }
-  #wordTry { align-self: stretch; margin: 22px 0 28px; }
+  #wordTry { align-self: stretch; margin: 22px 0 0; }
   .shown { gap: 12px; margin-top: 18px; }
   .pick h1 { padding: 0; }
   /* 字典：分類變成上面一條可以左右滑的列，捲動時停在最上面 */
-  #v-dict .side { display: contents; }
-  #v-dict .side h1 { margin: 0; padding: 72px var(--pad) 12px; background: var(--grey); }
   #v-dict { display: block; }
-  #kinds { top: 0; z-index: 2; flex-direction: row; gap: 4px; margin: 0; padding: 6px calc(var(--pad) - 14px); overflow-x: auto; background: var(--grey); scrollbar-width: none; }
-  #kinds .topic { padding: 0 14px; font-size: 17px; }
-  #kinds .topic[aria-current] { background: var(--ink); color: #fff; }
-  #dictList .words { gap: 0 24px; }
+  #v-dict .side, .rail { display: contents; }
+  .rail h2 { margin: 0; padding: 64px var(--pad) 8px; background: var(--grey); }
+  #kinds { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; margin: 0; padding: 6px calc(var(--pad) - 14px); overflow-x: auto; background: var(--grey); scrollbar-width: none; }
+  #kinds .topic { flex: none; width: auto; gap: 6px; min-height: 44px; padding: 0 14px; font-size: 17px; }
+  #kinds [aria-pressed="true"] small { color: inherit; }
+  #v-dict .main { padding-top: 22px; }
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; margin-top: 14px; }
+  #wordMore .tiles { gap: 10px; margin-top: 24px; }
+  .tile img { border-radius: 10px; }
+  .tile b { margin-top: 5px; font-size: 18px; }
   /* 八個情境一次看得到，不用橫向捲 */
   #topics { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px 0; margin: 12px -9px 0; }
   .topic { min-height: 44px; padding: 0 9px; border-radius: 22px; font-family: inherit; font-weight: 400; font-size: clamp(13px, 4vw, 17px); }

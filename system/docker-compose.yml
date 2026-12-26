@@ -62,6 +62,8 @@ services:
     restart: unless-stopped
     depends_on:
       - api
+    volumes:
+      - ${THUMB_DIR:-./thumbs}:/usr/share/nginx/html/thumbs:ro   # 字典頁的縮圖
     ports:
       - "127.0.0.1:${WEB_PORT:-8095}:80"
 

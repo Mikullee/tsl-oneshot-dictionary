@@ -71,13 +71,10 @@
     </section>
   </div>
 
-  <!-- 字典：所有可以比的詞，左邊是分類，點了就跳到那一類 -->
+  <!-- 字典：左邊選分類，右邊是這一類的示範畫面。排法參考 NZSL Online（先選主題，再看一格一格的示範） -->
   <div class="view split" id="v-dict" hidden>
-    <section class="side pick"><h1>整本字典</h1><nav id="kinds" aria-label="分類"></nav></section>
-    <section class="main">
-      <p class="lead" id="dictNote">這裡的詞都可以對著鏡頭比。點一個詞，看示範、跟著比。</p>
-      <div id="dictList"></div>
-    </section>
+    <section class="side pick"><div class="rail"><h2>整本字典</h2><div id="kinds" role="group" aria-label="分類"></div></div></section>
+    <section class="main"><h1 id="kindName"></h1><div id="kindList" class="tiles"></div></section>
   </div>
 
   <!-- 一個詞：看示範 -->
@@ -89,6 +86,7 @@
       <div id="wordKinds" class="words" role="group" aria-label="比法"></div>
       <p class="lead" id="wordDesc"></p>
       <button class="go" id="wordTry" type="button">開鏡頭，跟著比一次</button>
+      <div id="wordMore"></div>
       <p class="turn" id="wordTurn"></p>
     </section>
   </div>

@@ -26,18 +26,18 @@ const TOPICS = [
   ["身體不舒服", "醫生 醫院 痛 感冒 生病 吃藥 休息 身體 健康"],
   ["約個時間", "今天 明天 昨天 早上 中午 下午 晚上 每天 馬上 以後"],
   ["出門走走", "去 哪裡 走 開車 火車 捷運 高鐵 旅行 下雨 買"]];
-let words = [], byId = new Map(), desc = {}, lessons = [], groups = [];
+let words = [], byId = new Map(), desc = {}, lessons = [], groups = [], signs = {}, steps = {}, byKey = new Map();
 // 語料庫的記號改成一般寫法：「買++」是同一個手語連比兩次，就是「買」；同一個詞的幾種寫法合成一個。規則和 optimize/make_groups.py 相同
 const ALIAS = { line: "LINE", Line: "LINE", "LINE (通訊軟體)": "LINE", "李(姓)": "李" };
 const clean = t => ALIAS[t] || t.replace(/\+\+$|\?$|_[A-Z](?=\()|\(指人\)/g, "");
 const data = f => fetch(f).then(r => r.json()).catch(() => null);
-const ready = Promise.all([api("/api/words"), data("desc.json"), data("groups.json")]).then(([ws, d, g]) => {
+const ready = Promise.all([api("/api/words"), data("desc.json"), data("groups.json"), data("signs.json"), data("thumbs/steps.json")]).then(([ws, d, g, s, st]) => {
   const byText = new Map();
   for (const w of ws) {
     const t = clean(w.text), a = byText.get(t);
     if (a) { a.videos.push(...w.videos.filter(v => !a.videos.some(x => x.key === v.key))); byId.set(w.id, a); } else { w.text = t; byText.set(t, w); byId.set(w.id, w); }
   }
-  words = [...byText.values()]; desc = d || {};
+  words = [...byText.values()]; desc = d || {}; signs = s || {}; steps = st || {}; for (const w of words) for (const v of w.videos) byKey.has(v.key) ? byKey.get(v.key).push(w) : byKey.set(v.key, [w]);   // 手勢相同的詞共用一支示範
   groups = (g || []).map(([name, list]) => ({ name, list: list.map(t => byText.get(t)).filter(Boolean) })); const placed = new Set(groups.flatMap(x => x.list)), rest = words.filter(w => !placed.has(w));
   if (rest.length) groups.push({ name: groups.length ? "其他" : "所有的詞", list: rest });          // 管理員新加的詞還沒有分類
   lessons = TOPICS.map(([name, list]) => ({ name, list: list.split(" ").map(t => byText.get(t)).filter(w => w && w.level !== "hard") }));
@@ -208,34 +208,43 @@ function learnPage() {
   tabs.replaceChildren(...lessons.map(l => btn(l.name, () => open(l.name, true), "topic"))); open(openName, false);
 }
 
-// ── 字典：全部的詞排成一頁，常用的在前面；點分類就捲到那一類 ──
+// ── 字典：左邊選分類，右邊一格一個詞，縮圖是示範影片裡正在比的那一刻 ──
+let openKind = "";
+const pic = (key, n) => { const m = el("img"); m.alt = ""; m.loading = "lazy"; m.width = 320; m.height = 240; let tries = 0; const src = `thumbs/${key}_${n}.webp`; m.onerror = () => { if (++tries > 4) { m.style.visibility = "hidden"; return; } setTimeout(() => { if (m.isConnected) m.src = `${src}?${tries}`; }, 700 * tries + 600 * Math.random()); }; m.src = src; return m; };   // 一次要太多張會被網址那一層擋下，等一下再要
+const tile = w => { const a = el("a", "tile"); a.href = `#w-${w.id}`; a.append(pic(w.videos[0].key, 2), el("b", "", w.text)); return a; };
 function dictPage() {
-  const list = $("#dictList"), nav = $("#kinds");
-  if (!list.children.length) {
-    const jump = i => { const y = list.children[i].getBoundingClientRect().top + scrollY - (innerWidth <= 760 ? nav.offsetHeight + 8 : 16); scrollTo({ top: y, behavior: still ? "auto" : "smooth" }); };
-    list.replaceChildren(...groups.map(g => { const s = el("section"), h = el("h2", "", g.name), b = el("div", "words"); h.append(el("small", "", `${g.list.length} 個詞`)); b.append(...g.list.map(w => { const a = el("a", "", w.text); a.href = `#w-${w.id}`; return a; })); s.append(h, b); return s; }));
-    nav.replaceChildren(...groups.map((g, i) => btn(g.name, () => jump(i), "topic")));
-    put("#dictNote", `一共 ${words.length.toLocaleString("en-US")} 個詞，都可以對著鏡頭比。點一個，看示範、跟著比。`);
-    let on = -1; const sync = () => {
-      if ($("#v-dict").hidden) return; const line = innerWidth <= 760 ? nav.offsetHeight + 40 : 140; let k = 0;
-      for (let i = 0; i < list.children.length; i++) if (list.children[i].getBoundingClientRect().top <= line) k = i;
-      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) k = list.children.length - 1;
-      if (k === on) return; on = k; [...nav.children].forEach((b, i) => b.toggleAttribute("aria-current", i === k)); const b = nav.children[k]; nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, top: b.offsetTop - nav.clientHeight / 2 });
-    };
-    addEventListener("scroll", sync, { passive: true }); addEventListener("resize", sync); dictPage.sync = sync;
-  }
-  scrollTo(0, dictY); dictPage.sync();
+  const nav = $("#kinds");
+  const open = (name, move) => {
+    const g = groups.find(x => x.name === name) || groups[0], list = $("#kindList"); openKind = g.name;
+    [...nav.children].forEach(b => { const on = b.dataset.name === g.name; b.setAttribute("aria-pressed", on); if (on) nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: move && !still ? "smooth" : "auto" }); });
+    put("#kindName", g.name); if (list.dataset.name !== g.name) { list.replaceChildren(...g.list.map(tile)); list.dataset.name = g.name; }   // 單詞頁可能換過分類，要看畫面上現在是哪一類
+    if (move) scrollTo(0, innerWidth <= 760 ? Math.min(scrollY, $("#kinds").offsetTop) : 0);
+  };
+  if (!nav.children.length) nav.replaceChildren(...groups.map(g => { const b = btn(g.name, () => open(g.name, true), "topic"); b.dataset.name = g.name; b.append(el("small", "", g.list.length)); return b; }));
+  open(openKind, false); scrollTo(0, dictY);
 }
 
 // ── 一個詞 ──
 let clip = null;
+const kindOf = w => { for (const g of groups) { const i = g.list.indexOf(w); if (i >= 0) return { ...g, i }; } return null; };
+// 右邊的補充：動作拆成三格（點了影片停在那一格）、同一個手語的其他意思、很像容易看錯的手語（signs.json，由辨識模型算出）
+function wordMore(w, key, p) {
+  const [same, near] = signs[key] || [[], []], names = ks => [...new Set(ks.flatMap(k => byKey.get(k) || []))].filter(x => x !== w), out = [], at = steps[key];
+  if (at) {
+    const t = el("div", "tiles"); t.setAttribute("role", "group"); t.setAttribute("aria-label", "分解動作");
+    t.append(...["開始", "中間", "結束"].map((n, i) => { const b = btn("", () => { p.pause(); p.v.currentTime = at[i]; p.range.value = 1000 * at[i] / (p.v.duration || 1); }, "tile"), m = pic(key, i + 1); b.append(m, el("span", "", n)); return b; })); out.push(t);
+  }
+  const line = (tag, list) => { if (!list.length) return; const e = el("p", "also", tag); e.append(...list.slice(0, 5).map(x => { const a = el("a", "", x.text); a.href = `#w-${x.id}`; return a; })); out.push(e); };
+  line("也可以表示", names([key, ...same])); line("容易看錯成", names(near));
+  $("#wordMore").replaceChildren(...out);
+}
 function wordPage(w) {
-  show("word"); const learn = via === "#learn", l = learn && lessonOf(w), p = new Player($("#wordPlayer")), nx = learn && nextOf(w); players.push(p); if (l) openName = l.name;
+  show("word"); const dict = via === "#dict", l = via === "#learn" ? lessonOf(w) : dict ? kindOf(w) : null, p = new Player($("#wordPlayer")), pv = l && l.list[l.i - 1], nx = l && l.list[l.i + 1]; players.push(p); if (l) dict ? openKind = l.name : openName = l.name;
   put("#wordStep", l ? `${l.name}　${l.i + 1} / ${l.list.length}` : ""); put("#wordTitle", w.text);
-  const use = v => { clip = v; p.set(v); put("#wordDesc", how(v.key)); $("#wordKinds").querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", w.videos[k] === v)); };
+  const use = v => { clip = v; p.set(v); put("#wordDesc", how(v.key)); wordMore(w, v.key, p); $("#wordKinds").querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", w.videos[k] === v)); };
   $("#wordKinds").replaceChildren(...(w.videos.length > 1 ? [el("span", "", `${w.videos.length} 種比法`), ...w.videos.map((v, k) => { const b = btn(k + 1, () => use(v), ""); b.setAttribute("aria-label", `第 ${k + 1} 種比法`); return b; })] : [])); use(w.videos[0]);
   $("#wordTry").onclick = () => openCamera(w, `#w-${w.id}`, clip);
-  const pv = l && l.list[l.i - 1], turn = (x, tag, cls) => { const a = el("a", cls); a.href = x ? `#w-${x.id}` : via; a.append(el("small", "", tag), el("b", "", x ? x.text : PLACE[via])); return a; };
+  const turn = (x, tag, cls) => { const a = el("a", cls); a.href = x ? `#w-${x.id}` : via; a.append(el("small", "", tag), el("b", "", x ? x.text : PLACE[via])); return a; };
   $("#wordTurn").replaceChildren(turn(pv, pv ? "上一個" : "回到", "prev"), ...(nx ? [turn(nx, "下一個", "next")] : []));
 }
 

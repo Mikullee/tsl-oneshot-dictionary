@@ -1,10 +1,32 @@
-# 台灣手語 one-shot 反查字典
+# TSLR：台灣手語辨識
 
-對著鏡頭比一個台灣手語，系統會從 1,000 詞的字典裡找出最像的 10 個詞。每種打法只要 1 支示範影片，加新詞時放進影片、算出向量就好，不用重新訓練。
+Taiwan Sign Language Recognition。對著鏡頭比一個台灣手語，系統會從 1,532 詞的字典裡找出最像的 10 個詞，並播放示範影片。一次辨識一個詞，不翻譯句子。
 
-字典用的是中正大學台灣手語線上辭典的示範影片，比對用的模型是 Logos，我們用文化部的台灣手語語料微調了它的後 8 層。
+做法是把影片轉成向量，再和字典的示範影片比對，所以加新詞時，準備 1 支示範影片、重做字典檔就好，不用重新訓練。
 
-## 成績
+字典用的是中正大學台灣手語線上辭典的示範影片。辨識用兩個公開的手語模型（Logos 和 SignMatch），都用文化部的台灣手語語料再訓練過。
+
+## 目前版本的成績
+
+20 位演繹者分成 5 組輪流當考生，考生不參加該回合的訓練。共 10,024 支影片，每題都從 1,532 詞裡找答案，只和示範影片比對，和網站的做法相同。
+
+| | Top-1 | Top-5 | Top-10 |
+|---|---|---|---|
+| 一個模型（Logos），每支影片算一次 | 68.3% | 89.5% | 92.4% |
+| **兩個模型，每支影片算一次** | **74.5%** | **92.0%** | **94.4%** |
+| 兩個模型，每個詞算一次（測到 1,376 個詞） | 63.5% | 87.8% | 90.6% |
+| 組員在家錄的影片（3 人、31 詞、270 支） | 76.3% | 92.2% | 97.0% |
+
+- 1,532 個詞裡有 156 個沒有影片可以考。
+- 兩個模型的比重是用其中一組挑的，成績可能略為偏高。
+- 目前版本沒有再考「正式測試」，下面的正式測試成績屬於第一版。
+- 查一次的運算時間中位數是 0.29 秒（含顯示卡運算，不含手機偵測和網路）。
+
+最大的限制是每個詞的影片太少。收錄標準、3,798 詞完整版的成績、瓶頸，以及和國外研究的比較，見 [optimize/FINAL_VERSIONS.md](optimize/FINAL_VERSIONS.md)；參考過的方法見 [optimize/LITERATURE.md](optimize/LITERATURE.md)。
+
+## 第一版的成績（1,000 詞，只用 Logos）
+
+以下是第一版的實驗，也是目前版本的基礎。
 
 ### 輪流考
 
@@ -40,7 +62,7 @@
 
 挑設定時試過的每一組都記在 [results/summary.csv](results/summary.csv)，沒有進步的也在裡面，過程寫在[完整報告](docs/完整報告.md)第 4 節。
 
-## 運作方式
+## 運作方式（第一版）
 
 ```
 手語影片 → DWPose 找人、裁成 224×224 → 32 格（15 fps）
@@ -48,21 +70,24 @@
         → 768 維向量 → 和字典 1,251 組向量比 cosine → 前 10 名
 ```
 
+目前版本改成每秒看 24 格，同一段影片再交給 SignMatch 編碼器算一次，兩邊的相似度以 6：4 相加，字典是 1,532 詞、1,458 支示範影片。
+
 訓練資料是文化部語料庫的 3,382 支影片（611 詞、15 人），加上字典以外的詞 3,176 支（571 詞）。訓練、驗證、測試依人分開，同一個人不會出現在兩組。
 
 | 用途 | 資源 | 備註 |
 |---|---|---|
 | 字典 | [中正大學台灣手語線上辭典](https://twtsl.ccu.edu.tw/) | 選 1,000 詞、1,251 支示範影片 |
 | 影片轉向量 | [Logos](https://github.com/ai-forever/Logos)（MViTv2-S） | 作者用俄羅斯、土耳其、美國手語預訓練並公開，我們只做微調 |
+| 影片轉向量（第二個模型） | [SignMatch](https://github.com/ryanwongsa/signmatch)（Hiera-B） | 作者公開的權重，只限非商業使用，我們再用台灣手語訓練 |
 | 裁切畫面 | [DWPose](https://github.com/IDEA-Research/DWPose) | 只用來找人，不參與比對 |
 
-原始 Logos 權重請到官方專案下載。微調後的權重沒有附上，原因寫在 [NOTICE.md](NOTICE.md)。
+原始權重請到官方專案下載。微調後的權重沒有附上，原因寫在 [NOTICE.md](NOTICE.md)。
 
 ## 和之前的做法比較
 
 之前的網站（Knee42）用骨架座標訓練分類器，辨識 42 類固定句型。這個專案改成用影像向量查字典。
 
-| | Knee42 | 本專案 |
+| | Knee42 | 本專案（第一版） |
 |---|---|---|
 | 做法 | 從 42 類裡選一個 | 和字典影片比對，列出最像的 |
 | 範圍 | 42 類句型 | 1,000 個單詞 |
@@ -76,7 +101,7 @@
 
 ## 網站系統
 
-[system/](system/README.md) 是可以實際使用的網站：瀏覽器開攝影機比手語，自動切段後列出前 10 名，也能看示範影片、保存練習紀錄，管理員可以上傳影片新增詞彙。前端用 nginx，辨識服務用 FastAPI 和 PyTorch，資料存在 MySQL，三者用 Docker Compose 一起啟動。
+[system/](system/README.md) 是可以實際使用的網站：瀏覽器開攝影機比手語，自動切段後列出前 10 名，也能依分類瀏覽整本字典、看示範影片，登入後可以保存練習紀錄。加詞由開發者處理，網頁上沒有這個功能。前端用 nginx，辨識服務用 FastAPI 和 PyTorch，資料存在 MySQL，三者用 Docker Compose 一起啟動。
 
 ## 檔案
 
@@ -88,6 +113,7 @@
 | [docs/重跑步驟.md](docs/重跑步驟.md) | 環境、要自備的資料、指令順序 |
 | [data/vocab1000.json](data/vocab1000.json) | 1,000 詞詞表與示範影片編號 |
 | `tools/` | 切片、分組、微調、測試、輪流考的程式 |
+| `optimize/` | 目前版本的程式：擴充詞彙、訓練兩個模型、計分、打包網站字典 |
 | `system/` | 網站系統 |
 | [NOTICE.md](NOTICE.md) | 資料與模型的出處、授權、使用限制 |
 
@@ -100,6 +126,7 @@
 1. Ovodov, I., Surovtsev, P., Kvanchiani, K., Kapitanov, A., & Nagaev, A. (2025). *Logos as a Well-Tempered Pre-train for Sign Language Recognition*. EMNLP 2025, 24340–24353. [論文](https://aclanthology.org/2025.emnlp-main.1238/)
 2. Li, Y., et al. (2021). *MViTv2: Improved Multiscale Vision Transformers for Classification and Detection*. [arXiv:2112.01526](https://arxiv.org/abs/2112.01526)（Logos 的模型架構）
 3. Yang, Z., Zeng, A., Yuan, C., & Li, Y. (2023). *Effective Whole-body Pose Estimation with Two-stages Distillation*. [arXiv:2307.15880](https://arxiv.org/abs/2307.15880)（DWPose）
+- Wong 等 (2026)。*SignMatch*。[arXiv:2609.01886](https://arxiv.org/abs/2609.01886)（第二個模型）
 
 One-shot 與手語字典檢索
 

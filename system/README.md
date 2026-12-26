@@ -5,7 +5,7 @@
 | 元件 | 技術 | 說明 |
 |---|---|---|
 | 網頁 `web/` | HTML、JavaScript、nginx | 在瀏覽器用 MediaPipe 抓骨架、自動切段，只把比劃的那幾秒送到後端 |
-| 辨識 API `api/` | Python、FastAPI、PyTorch | 用微調後的 Logos 把影片轉成向量，和字典比對 |
+| 辨識 API `api/` | Python、FastAPI、PyTorch | 用微調後的 Logos 和 SignMatch 把影片轉成向量，和字典比對 |
 | 資料庫 `db/` | MySQL 8.4 | 使用者、詞彙、示範影片與向量、辨識紀錄、練習紀錄 |
 
 ## 功能
@@ -46,12 +46,13 @@ docker compose up -d --build
 # 網站：http://127.0.0.1:8095/（攝影機需要 HTTPS，對外請接反向代理或 Cloudflare Tunnel）
 ```
 
-模型檔不在 GitHub 上（見專案根目錄的 README「沒有放進來的東西」）：
+模型檔不在 GitHub 上（見專案根目錄的 README「檔案」一節）：
 - `logos_autsl_wlasl_model.pth`：Logos 原始權重（作者公開）
 - `logos_tsl_tail.pt`：用台灣手語微調後的最後 8 層
-- `dictionary1000.npz`：1,000 詞字典的示範影片向量
+- `signmatch_tsl.pt`：用台灣手語訓練過的 SignMatch
+- `dictionary_site.npz`、`words.json`：1,532 詞字典的示範影片向量與詞表（`optimize/build_site.py` 產生）
 
 ## 隱私
 - 攝影機畫面只有比劃的那幾秒會送到伺服器，運算完就丟掉，不存檔。
 - 資料庫只記錄辨識結果（第 1 名、機率、運算時間），練習時另記目標詞與名次。
-- 示範影片直接從中正大學台灣手語線上辭典播放：蔡素娟等(2026)。中正大學手語語言學台灣研究中心。
+- 示範影片出自中正大學台灣手語線上辭典：蔡素娟等(2026)。中正大學手語語言學台灣研究中心。

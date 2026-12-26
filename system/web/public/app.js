@@ -1,375 +1,369 @@
-import { Capture, analyzeFile, loadModels } from "./capture.js";
+// 首頁 → 查手語／學手語／字典。鏡頭一次只比一輪，結果會停住，按了才再比。
+// 切段在瀏覽器做，辨識用 /api/segment。
+import { Capture, loadModels } from "./capture.js";
 import { Segmenter, measure, MAX_SEGMENT } from "./segmenter.js";
+import { Player, Replay } from "./player.js";
+import { animate, stagger } from "./anime.js";
+import { Hands } from "./hands.js";
 
-const $ = s => document.querySelector(s);
+const $ = s => document.querySelector(s), body = document.body;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const BATCH = 5;          // 比劃時每收到 5 張畫面（約 0.33 秒）就先上傳
-const SHOULDER_PX = 80;  // 上傳的畫面縮到肩寬約 80 像素（模型只看肩膀周圍、縮成 224×224）
-const LEVEL = { best: "好認", good: "大多認得到", likely: "可能好認（考題少）", hard: "較難", few: "考題太少", new: "新增的詞" };
-const READY = "雙手放在腿上或畫面外停 1 秒，比一個詞，再把手放回原位，就會列出最像的 10 個詞。";
-
-let me = null, words = [], byId = new Map(), byText = new Map();
-
-// ── API ──
-async function api(path, { method = "GET", body, form } = {}) {
-  let r;
-  try {
-    r = await fetch(path, { method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : form });
-  } catch { throw new Error("連不上伺服器，請檢查網路"); }
-  let d = {}; try { d = await r.json(); } catch { }
-  if (!r.ok || d.ok === false) throw new Error(d.message || (d.detail && (Array.isArray(d.detail) ? "資料格式錯誤" : d.detail)) || `HTTP ${r.status}`);
-  return d;
+const btn = (text, fn, cls = "quiet") => { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; return b; };
+const put = (sel, text) => { const e = $(sel); if (e.textContent !== text) e.textContent = text; };
+const BATCH = 5, SHOULDER_PX = 80;
+async function api(path, data) {
+  const r = await fetch(path, data ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) } : {});
+  const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.message || `HTTP ${r.status}`); return d;
 }
 
-// ── 帳號 ──
-async function refreshMe() {
-  try { me = (await api("/api/auth/me")).user; } catch { me = null; }
-  $("#whoami").hidden = !me; $("#whoami").textContent = me ? `${me.display_name}（${me.role === "admin" ? "管理員" : "使用者"}）` : "";
-  $("#loginBtn").hidden = !!me; $("#logoutBtn").hidden = !me;
-  document.querySelectorAll("[data-need]").forEach(a => { a.hidden = !me || (a.dataset.need === "admin" && me.role !== "admin"); });
-  $("#loginHint").textContent = me ? "練習紀錄會自動保存到「我的練習」。" : "登入後會保存練習紀錄。";
-}
-let registering = false;
-function loginMode(reg) {
-  registering = reg; $("#loginTitle").textContent = reg ? "註冊" : "登入"; $("#nameField").hidden = !reg;
-  $("#loginForm").display_name.required = reg; $("#loginForm").password.autocomplete = reg ? "new-password" : "current-password";
-  $("#loginSubmit").textContent = reg ? "註冊並登入" : "登入"; $("#loginSwitch").textContent = reg ? "已有帳號？登入" : "沒有帳號？註冊"; $("#loginNote").textContent = "";
-}
-$("#loginBtn").onclick = () => { loginMode(false); $("#login").showModal(); };
-$("#loginClose").onclick = () => $("#login").close();
-$("#loginSwitch").onclick = () => loginMode(!registering);
-$("#loginForm").onsubmit = async e => {
-  e.preventDefault(); const f = e.target, body = { username: f.username.value.trim(), password: f.password.value };
-  if (registering) body.display_name = f.display_name.value.trim();
-  try { await api(registering ? "/api/auth/register" : "/api/auth/login", { method: "POST", body }); f.reset(); $("#login").close(); await refreshMe(); page(); }
-  catch (err) { $("#loginNote").textContent = err.message; }
-};
-$("#logoutBtn").onclick = async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await refreshMe(); if (["#me", "#admin"].includes(location.hash)) location.hash = "recognize"; };
-
-// ── 辨識 ──
-const video = $("#preview"), stage = $("#stage");
-let badgeKey = "";
-const cap = new Capture(video, { canvas: $("#overlay"), onFrame: f => autoFrame(f), onDetect: (n, p) => { const k = `${n}${p}`; if (k === badgeKey) return; badgeKey = k; setBadge(`${n ? `偵測到 ${n} 隻手` : "未偵測到手"}・${p ? "雙肩 ✓" : "雙肩 —"}`); } });
-let camStream = null, fileUrl = null, source = "cam", segMode = "auto", mode = null; // mode: null | auto | manual | clip
-let session = "", busy = false, recording = false, run = 0, target = null;
-// 自動切段（在瀏覽器裡判斷）
-let seg = null, segN = 0, segStart = 0, queue = [], pending = 0, autoAt = 0, noShoulder = 0, hudKey = "", stateKey = "", fpsN = 0, fpsAt = 0;
-
-const note = (t, warn = false) => { $("#note").textContent = t; $("#note").classList.toggle("warn", warn); };
-const status = (t, s = "idle") => { $("#status").textContent = t; $("#statusDot").dataset.state = s; };
-const setBadge = t => { $("#badge").hidden = false; $("#badge").textContent = t; };
-const press = (b, on) => b.setAttribute("aria-pressed", String(on));
-// 畫面上的大字狀態：比手語時眼睛看著畫面，不必轉頭看右邊
-let hudTimer = null, hudHold = 0;
-function hud(text, tone = "wait", word = "") {
-  if (!word && tone !== "rec" && performance.now() < hudHold) return false;
-  clearTimeout(hudTimer); $("#hud").hidden = !text; $("#hud").dataset.tone = tone;
-  $("#hudState").textContent = text; $("#hudWord").textContent = word; $("#hudWord").hidden = !word;
-  if (word) { hudHold = performance.now() + 2500; hudTimer = setTimeout(() => { hudHold = 0; }, 2500); hudKey = ""; }
-  else if (tone === "rec") hudHold = 0;
-  return true;
-}
-const hudOff = () => { clearTimeout(hudTimer); hudHold = 0; $("#hud").hidden = true; };
-
-function render(top) {
-  const list = $("#top10"); list.innerHTML = "";
-  top.forEach((x, i) => {
-    const li = el("li", [i ? "" : "first", target && target.id === x.word_id ? "is-target" : ""].join(" ").trim()), b = el("button");
-    b.type = "button"; b.title = `看「${x.text}」的示範`;
-    b.append(el("span", "rk", i + 1), el("span", "wd", x.text), el("span", "pb", x.prob >= 0.01 ? `${Math.round(x.prob * 100)}%` : ""));
-    b.onclick = () => openDemo(x.word_id, x.videos[0]); li.append(b); list.append(li);
-  });
-  const a = top[0]; $("#best").textContent = a.text;
-  if (a.prob < 0.5) $("#best").append(el("small", "", "（不太確定，請看下面 10 個）"));
-  status(a.prob < 0.5 ? "不太確定" : "辨識完成", a.prob < 0.5 ? "warn" : "done");
-  if (target) { const r = top.findIndex(x => x.word_id === target.id) + 1; $("#targetRank").textContent = r ? `排第 ${r} 名` : "不在前 10 名"; $("#targetRank").dataset.hit = r ? "1" : "0"; }
-  if (mode) hud(a.prob < 0.5 ? "不太確定" : "辨識結果", a.prob < 0.5 ? "warn" : "done", a.text);
-}
-function clearResult(t = "尚未辨識") { $("#top10").innerHTML = ""; $("#best").textContent = t; if (target) $("#targetRank").textContent = ""; }
-
-function showVideo(on) { video.hidden = !on; $("#empty").hidden = on; }
-function closeCamera() { stage.classList.remove("mirror"); camStream?.getTracks().forEach(t => t.stop()); camStream = null; video.srcObject = null; }
-async function openCamera() {
-  stopAll(); closeCamera(); video.removeAttribute("src"); video.controls = false;
-  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }); }
-  catch (e) { note(e.name === "NotAllowedError" ? "瀏覽器沒有開放攝影機，請在網址列旁允許使用。" : "無法開啟攝影機，請確認沒有被其他程式佔用。", true); showVideo(false); return false; }
-  video.srcObject = camStream; stage.classList.add("mirror"); showVideo(true);
-  await Promise.race([video.play().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);  // 少數瀏覽器 play() 不會回應，最多等 3 秒
-  cap.start().catch(() => note("骨架偵測載入失敗，請重新整理。", true));
-  note("攝影機已開啟。上半身和雙手都要入鏡，再按「開始辨識」。"); return true;
-}
-function setSource(s) {
-  source = s; press($("#srcCam"), s === "cam"); press($("#srcFile"), s === "file"); $("#segRow").hidden = s !== "cam";
-  $("#emptyTitle").textContent = s === "cam" ? "開啟攝影機" : "選擇影片";
-  $("#emptySteps").hidden = s !== "cam";
-  $("#emptySub").textContent = s === "cam" ? "上半身和雙手入鏡。畫面只用來辨識，不會存檔。" : "一支影片只比一個詞，也可以把檔案拖曳到這裡。";
-}
-function loadFile(f) {
-  stopAll(); closeCamera(); setSource("file"); if (fileUrl) URL.revokeObjectURL(fileUrl);
-  fileUrl = URL.createObjectURL(f); video.src = fileUrl; video.controls = true; showVideo(true); status("等待輸入"); note(`已載入：${f.name}，按「開始辨識」。`);
-}
-
-function startAuto() {
-  mode = "auto"; session = crypto.randomUUID().replaceAll("-", ""); seg = new Segmenter(); segN = 0; queue = []; parts = []; pending = 0;
-  autoAt = performance.now(); noShoulder = 0; hudKey = stateKey = ""; fpsN = 0; fpsAt = autoAt; cap.imgW = 640;
-  cap.begin(false, true); clearResult("等待動作"); status("校準中", "active"); $("#startBtn").textContent = "停止辨識"; note(READY);
-  hud("雙手放下，停 1 秒", "wait");
-}
-// 每偵測完一格就呼叫一次
-function autoFrame(f) {
-  if (mode !== "auto" || !seg) return;
-  fpsN++;
-  const ev = seg.add(f), m = measure(f), st = seg.state;
-  if (st === "CALIBRATING" || st === "IDLE") fitWidth(f, m);
-  if (ev?.type === "start") { segN++; segStart = ev.frames[0].timestamp; queue = ev.frames.filter(x => x.img); }
-  else if (f.img && (st === "SIGNING" || st === "ENDING" || ev?.type === "end")) queue.push(f);
-  if (ev?.type === "end") { if (ev.valid) send(segN, ev); else queue = []; }
-  else if (queue.length >= BATCH && (st === "SIGNING" || st === "ENDING")) send(segN, null);
-  noShoulder = m.known ? 0 : noShoulder || performance.now();
-  autoHud(f, st);
-  checkFps();
-}
-// 上傳畫面的寬度：讓肩寬約 80 像素。只在沒在比的時候調整，同一段的畫面大小一致
-function fitWidth(f, m) {
-  if (!m.known || !(m.width > 0)) return;
-  const w = Math.max(256, Math.min(640, Math.round(f.size[0] * SHOULDER_PX / m.width / 32) * 32));
-  if (Math.abs(w - cap.imgW) >= 64) cap.imgW = w;
-}
-// 比劃中的畫面分批同時上傳；結束時等前面幾批都送到，再送最後一批並辨識
-let parts = [];
-const ready = batch => Promise.all(batch.map(async x => ({ ...x, img: await x.img }))).then(a => a.filter(x => x.img));
-function send(n, ev) {
-  const batch = queue, id = run, body = { session, seg: n, target_id: target?.id ?? null }; queue = [];
-  if (!ev) { parts.push(ready(batch).then(frames => api("/api/segment", { method: "POST", body: { ...body, frames } })).catch(() => {})); return; }
-  const prev = parts; parts = []; pending++;
-  ready(batch).then(async frames => {
-    await Promise.all(prev); if (id !== run) return;
-    const d = await api("/api/segment", { method: "POST", body: { ...body, frames, end: true, end_t: ev.end, reason: ev.reason } });
-    if (id === run && mode === "auto") showResult(d.result);
-  }).catch(e => {
-    if (id !== run) return;
-    note(`這次沒辨識到：${e.message}。請再比一次。`, true); hud("連線不穩，請再比一次", "warn");
-  }).finally(() => { pending--; hudKey = ""; });
-}
-function showResult(r) {
-  if (!r.top.length) { note(`這次沒辨識到：${r.message}。`, true); hud("沒辨識到，請再比一次", "warn"); return; }
-  render(r.top); refreshPracticeLater();
-  if (r.reason === "timeout") note("超過 5 秒自動切斷。比完請把手放回原位，再比下一個。", true);
-  else note("辨識完成，可以直接比下一個。");
-}
-const STATUS = { CALIBRATING: "校準中", IDLE: "可以開始比", SIGNING: "比劃中", ENDING: "比劃中", COOLDOWN: "辨識中" };
-// 畫面上的大字：比手語時看著畫面就知道該做什麼
-function autoHud(f, st) {
-  const now = performance.now();
-  let text, tone = "wait";
-  if (st === "CALIBRATING") {
-    if (noShoulder && now - noShoulder > 1500) { text = "看不到肩膀，請往後退"; tone = "warn"; }
-    else if (now - autoAt > 6000) { text = "雙手放腿上或畫面外，別動"; tone = "warn"; }
-    else text = "雙手放下，停 1 秒";
-  } else if (st === "SIGNING" || st === "ENDING") {
-    const left = MAX_SEGMENT - (f.timestamp - segStart); tone = "rec";
-    text = left < 2.5 ? `比劃中・${Math.max(0, Math.ceil(left))} 秒後結束` : "比劃中";
-  } else if (pending > 0 || st === "COOLDOWN") text = "辨識中…";
-  else { text = "可以比了"; tone = "go"; }
-  const key = text + tone;
-  if (key !== hudKey && hud(text, tone)) hudKey = key;
-  const sk = STATUS[st] || st;
-  if (sk !== stateKey) { stateKey = sk; status(sk, "active"); }
-}
-function checkFps() {
-  const now = performance.now();
-  if (now - fpsAt < 3000) return;
-  const fps = fpsN * 1000 / (now - fpsAt); fpsN = 0; fpsAt = now;
-  if (now - autoAt > 4000 && fps < 10) note(`這台裝置每秒只能分析 ${Math.round(fps)} 張畫面（建議 10 張以上），辨識可能變差。可以關掉其他程式或分頁。`, true);
-}
-function startManual() { mode = "manual"; recording = false; clearResult(); status("待命", "active"); $("#startBtn").textContent = "停止辨識"; $("#segBtn").hidden = false; segText(); note("手動切段：按空白鍵開始，比完再按一次就會辨識。按 Esc 取消。"); }
-const segText = () => { $("#segBtn").textContent = recording ? "結束這個詞（空白鍵）" : "開始這個詞（空白鍵）"; };
-function toggleSeg() {
-  if (mode !== "manual" || busy) return;
-  if (!recording) { cap.begin(); recording = true; clearResult("錄製中"); status("錄製中", "active"); hud("錄製中", "rec"); note("錄製中：比完再按一次空白鍵。"); }
-  else { recording = false; whole(cap.end(), "manual"); }
-  segText();
-}
-async function whole(frames, m) {
-  const id = run; busy = true; $("#segBtn").disabled = true; $("#best").textContent = "辨識中，請稍候…"; status("辨識中", "active"); if (mode) hud("辨識中", "wait");
-  try {
-    const d = await api("/api/predict", { method: "POST", body: { frames, mode: m, target_id: target?.id ?? null } }); if (id !== run) return;
-    if (d.top.length) { render(d.top); note("辨識完成。"); refreshPracticeLater(); }
-    else { $("#best").textContent = "未能辨識"; status("待命"); note(`${d.message}，請讓上半身完整入鏡再試一次。`, true); }
-  } catch (e) { if (id === run) { $("#best").textContent = "辨識失敗"; status("失敗", "warn"); note(`${e.message}。`, true); } }
-  finally { busy = false; $("#segBtn").disabled = false; }
-}
-async function startClip() {
-  mode = "clip"; clearResult("影片分析中"); status("分析中", "active"); $("#startBtn").textContent = "取消"; note("正在以 0.5 倍速播放並分析影片。");
-  const id = run;
-  try { const frames = await analyzeFile(video, cap); if (id !== run) return; mode = null; $("#startBtn").textContent = "開始辨識"; await whole(frames, "clip"); }
-  catch (e) { if (id === run) { stopAll(); note(e.message, true); } }
-}
-function stopAll() {
-  run++; cap.collect = false; cap.live = false; seg = null; queue = []; video.playbackRate = 1; mode = null; recording = false; hudOff();
-  $("#segBtn").hidden = true; $("#startBtn").textContent = "開始辨識";
-}
-async function toggle() {
-  if (mode) { const clip = mode === "clip"; stopAll(); if (clip) video.pause(); status("已停止"); return; }
-  if (busy) return;
-  if (source === "cam" && !camStream && !(await openCamera())) return;
-  if (source === "file" && !video.getAttribute("src")) { $("#fileInput").click(); return; }
-  const btn = $("#startBtn"); btn.disabled = true; btn.textContent = "準備中…"; if (source === "cam") hud("準備中…", "wait"); note("準備骨架偵測中，第一次使用要下載約 11MB，請稍候。");
-  try { await cap.start(); } catch { hudOff(); note("骨架偵測載入失敗，請重新整理。", true); return; }
-  finally { btn.disabled = false; btn.textContent = "開始辨識"; }
-  hudOff();
-  source === "cam" ? (segMode === "auto" ? startAuto() : startManual()) : startClip();
-}
-function setSeg(m) {
-  if (segMode === m) return; segMode = m; press($("#segAuto"), m === "auto"); press($("#segManual"), m === "manual");
-  if (mode === "auto" || mode === "manual") { stopAll(); m === "auto" ? startAuto() : startManual(); }
-  else note(m === "auto" ? READY : "手動切段：開始辨識後，用空白鍵控制開始與結束。");
-}
-$("#srcCam").onclick = () => { setSource("cam"); openCamera(); };
-$("#srcFile").onclick = () => { stopAll(); closeCamera(); cap.stop(); setSource("file"); showVideo(!!video.getAttribute("src")); $("#fileInput").click(); };
-$("#empty").onclick = () => source === "cam" ? openCamera() : $("#fileInput").click();
-$("#fileInput").onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ""; };
-stage.addEventListener("dragover", e => { e.preventDefault(); stage.classList.add("drag"); });
-stage.addEventListener("dragleave", () => stage.classList.remove("drag"));
-stage.addEventListener("drop", e => { e.preventDefault(); stage.classList.remove("drag"); const f = e.dataTransfer.files[0]; f?.type.startsWith("video/") ? loadFile(f) : note("只支援影片檔案。", true); });
-$("#startBtn").onclick = toggle; $("#segBtn").onclick = toggleSeg;
-$("#resetBtn").onclick = () => { if (mode === "clip") video.pause(); stopAll(); clearResult(); status("等待輸入"); };
-$("#segAuto").onclick = () => setSeg("auto"); $("#segManual").onclick = () => setSeg("manual");
-document.addEventListener("keydown", e => {
-  if ($("#recognize").hidden || document.querySelector("dialog[open]") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input,textarea,select")) return;
-  if (e.key === " " && segMode === "manual" && camStream) { e.preventDefault(); mode === "manual" ? toggleSeg() : toggle(); }
-  else if (e.key === "Escape" && recording) { recording = false; cap.end(); segText(); $("#best").textContent = "已取消"; status("待命", "active"); }
+// ── 資料 ──
+const TOPICS = [
+  ["跟人打招呼", "謝謝 名字 朋友 沒關係 拜託 對不起"],
+  ["吃點東西", "吃飯 早餐 水果 牛奶 咖啡 餐廳 麵包 菜 便當 巧克力 蘋果 香蕉"],
+  ["聊聊家人", "媽媽 爸爸 家人 小孩 哥哥 弟弟 妹妹 太太 兒子 女兒 結婚"],
+  ["在學校", "學校 老師 學生 上課 教 練習 同學 畢業 大學 教室"],
+  ["說說心情", "快樂 生氣 緊張 無聊 喜歡 舒服 擔心 放心 感動 笑"],
+  ["身體不舒服", "醫生 醫院 痛 感冒 生病 吃藥 休息 身體 健康"],
+  ["約個時間", "今天 明天 昨天 早上 中午 下午 晚上 每天 馬上 以後"],
+  ["出門走走", "去 哪裡 走 開車 火車 捷運 高鐵 旅行 下雨 買"]];
+let words = [], byId = new Map(), desc = {}, lessons = [], groups = [];
+// 語料庫的記號改成一般寫法：「買++」是同一個手語連比兩次，就是「買」；同一個詞的幾種寫法合成一個。規則和 optimize/make_groups.py 相同
+const ALIAS = { line: "LINE", Line: "LINE", "LINE (通訊軟體)": "LINE", "李(姓)": "李" };
+const clean = t => ALIAS[t] || t.replace(/\+\+$|\?$|_[A-Z](?=\()|\(指人\)/g, "");
+const data = f => fetch(f).then(r => r.json()).catch(() => null);
+const ready = Promise.all([api("/api/words"), data("desc.json"), data("groups.json")]).then(([ws, d, g]) => {
+  const byText = new Map();
+  for (const w of ws) {
+    const t = clean(w.text), a = byText.get(t);
+    if (a) { a.videos.push(...w.videos.filter(v => !a.videos.some(x => x.key === v.key))); byId.set(w.id, a); } else { w.text = t; byText.set(t, w); byId.set(w.id, w); }
+  }
+  words = [...byText.values()]; desc = d || {};
+  groups = (g || []).map(([name, list]) => ({ name, list: list.map(t => byText.get(t)).filter(Boolean) })); const placed = new Set(groups.flatMap(x => x.list)), rest = words.filter(w => !placed.has(w));
+  if (rest.length) groups.push({ name: groups.length ? "其他" : "所有的詞", list: rest });          // 管理員新加的詞還沒有分類
+  lessons = TOPICS.map(([name, list]) => ({ name, list: list.split(" ").map(t => byText.get(t)).filter(w => w && w.level !== "hard") }));
 });
-
-// ── 練習目標 ──
-function setTarget(w) {
-  target = w; $("#target").hidden = !w; $("#targetWord").textContent = w ? w.text : ""; $("#targetRank").textContent = "";
-  if (w && !me) note(`練習「${w.text}」：比完會顯示它排第幾名。登入後會保存紀錄。`);
-}
-function practice(id) { setTarget(byId.get(id)); $("#demo").close(); location.hash = "recognize"; }
-$("#targetDemo").onclick = () => target && openDemo(target.id);
-$("#targetClear").onclick = () => setTarget(null);
-
-// ── 示範影片：優先播放中正辭典官網的影片，播不出來改用本站備份 ──
-const dv = $("#demoVideo"); let demoId = null;
-function play(v) {
-  [...$("#demoTabs").children].forEach(b => press(b, b.dataset.k === v.key));
-  const local = `/api/videos/${v.key}`;
-  dv.onerror = () => { if (v.local && dv.src !== location.origin + local) { dv.src = local; dv.play().catch(() => {}); } };
-  dv.src = v.ccu_url || local; dv.play().catch(() => {});
-  $("#demoSrc").textContent = v.ccu_url ? "示範影片：蔡素娟等(2026)。中正大學手語語言學台灣研究中心。" : "示範影片：本站管理員上傳。";
-}
-function openDemo(id, key) {
-  const w = byId.get(id); if (!w) return; demoId = id; $("#demoTitle").textContent = w.text;
-  $("#demoMeta").textContent = `${LEVEL[w.level]}・` + (w.test_count ? `離線測試 ${w.test_count} 次，第 1 名 ${w.test_top1} 次，進前 10 名 ${w.test_top10} 次` : (w.source === "custom" ? "管理員新增，尚未測試" : "測試資料不足"));
-  $("#demoMeta").dataset.level = w.level;
-  const tabs = $("#demoTabs"); tabs.innerHTML = "";
-  if (w.videos.length > 1) w.videos.forEach((v, i) => { const b = el("button", "chip", `打法 ${i + 1}：${v.label}`); b.type = "button"; b.dataset.k = v.key; b.onclick = () => play(v); tabs.append(b); });
-  play(w.videos.find(v => v.key === key) || w.videos[0]);
-  if (!$("#demo").open) $("#demo").showModal();
-}
-$("#demo").addEventListener("close", () => { dv.pause(); dv.removeAttribute("src"); dv.load(); });
-$("#demoClose").onclick = () => $("#demo").close();
-$("#demo").onclick = e => { if (e.target.id === "demo") $("#demo").close(); };
-$("#demoTry").onclick = () => practice(demoId);
-
-// ── 詞表 ──
-let filter = "best";
-async function loadWords() {
-  words = await api("/api/words"); byId = new Map(words.map(w => [w.id, w])); byText = new Map(words.map(w => [w.text, w]));
-  drawFilters(); drawWords();
-}
-function drawFilters() {
-  const f = $("#filters"); f.innerHTML = "";
-  const levels = Object.keys(LEVEL).filter(k => words.some(w => w.level === k));
-  for (const k of [...levels, "all"]) {
-    const n = k === "all" ? words.length : words.filter(w => w.level === k).length;
-    const b = el("button", `chip lv-${k}`); b.type = "button"; press(b, k === filter);
-    if (k !== "all") b.append(el("span", "dot", "")); b.append(`${k === "all" ? "全部" : LEVEL[k]} ${n}`);
-    b.onclick = () => { filter = k; $("#search").value = ""; drawFilters(); drawWords(); }; f.append(b);
-  }
-}
-function drawWords() {
-  const q = $("#search").value.trim(), list = words.filter(w => q ? w.text.includes(q) : filter === "all" || w.level === filter), g = $("#grid");
-  g.innerHTML = ""; $("#count").textContent = `${list.length} 個詞${q ? "（搜尋全部）" : ""}`;
-  const frag = document.createDocumentFragment();
-  for (const w of list) {
-    const li = el("li"), b = el("button", `tile lv-${w.level}`); b.type = "button";
-    b.append(el("span", "dot", ""), el("span", "tw", w.text)); b.title = `${w.text}：${LEVEL[w.level]}，點一下看示範`;
-    b.onclick = () => openDemo(w.id); li.append(b); frag.append(li);
-  }
-  g.append(frag);
-}
-$("#search").oninput = drawWords;
-
-// ── 我的練習 ──
-let practiceTimer = null;
-function refreshPracticeLater() { if (!me) return; clearTimeout(practiceTimer); practiceTimer = setTimeout(() => { if (location.hash === "#me") loadMe(); }, 500); }
-function statCards(box, items) { box.innerHTML = ""; for (const [label, value] of items) { const c = el("div", "stat"); c.append(el("b", "", value), el("span", "", label)); box.append(c); } }
-async function loadMe() {
-  const d = await api("/api/me/practice"), s = d.summary, pct = n => s.total ? `${Math.round(100 * n / s.total)}%` : "—";
-  statCards($("#meStats"), [["練習次數", s.total], ["練過的詞", s.words], ["第 1 名", pct(s.top1)], ["進前 10 名", pct(s.top10)]]);
-  const tb = $("#meWords tbody"); tb.innerHTML = ""; $("#meEmpty").hidden = d.words.length > 0;
-  for (const w of d.words) {
-    const tr = el("tr"), b = el("button", "btn small ghost", "再練一次"); b.type = "button"; b.onclick = () => practice(w.id);
-    [w.text, w.tries, w.top1, w.best ? `第 ${w.best} 名` : "未進前 10", w.last_at].forEach(v => tr.append(el("td", "", v)));
-    const td = el("td"); td.append(b); tr.append(td); tb.append(tr);
-  }
-}
-
-// ── 管理 ──
-async function loadAdmin() {
-  const d = await api("/api/admin/stats"), t = d.totals;
-  statCards($("#adStats"), [["使用者", t.users], ["詞彙", t.words], ["示範影片", t.videos], ["辨識次數", t.recognitions], ["今天", t.today], ["平均運算", t.avg_ms ? `${t.avg_ms} ms` : "—"], ["練習紀錄", t.practices], ["運算裝置", d.device.toUpperCase()]]);
-  const pop = $("#adPopular"); pop.innerHTML = ""; d.popular.forEach(x => pop.append(el("li", "", `${x.text}（${x.n} 次）`)));
-  if (!d.popular.length) pop.append(el("li", "", "還沒有辨識紀錄"));
-  const tb = $("#adCustom tbody"); tb.innerHTML = "";
-  for (const w of d.custom) {
-    const tr = el("tr"); [w.text, w.label, w.creator || "—", w.created_at].forEach(v => tr.append(el("td", "", v)));
-    const b = el("button", "btn small ghost", "刪除"); b.type = "button";
-    b.onclick = async () => { if (!confirm(`確定刪除「${w.text}」？影片與向量都會刪除。`)) return; try { await api(`/api/admin/words/${w.id}`, { method: "DELETE" }); await loadWords(); await loadAdmin(); } catch (e) { alert(e.message); } };
-    const td = el("td"); td.append(b); tr.append(td); tb.append(tr);
-  }
-  if (!d.custom.length) { const tr = el("tr"), td = el("td", "", "還沒有新增的詞"); td.colSpan = 5; tr.append(td); tb.append(tr); }
-}
-const addVideo = $("#addPreview"), addCap = new Capture(addVideo);
-let addUrl = null;
-$("#addForm").video.onchange = e => {
-  const f = e.target.files[0]; if (addUrl) URL.revokeObjectURL(addUrl);
-  if (!f) { addVideo.hidden = true; return; }
-  addUrl = URL.createObjectURL(f); addVideo.src = addUrl; addVideo.hidden = false; $("#addNote").textContent = "";
+const lessonOf = w => { for (const l of lessons) { const i = l.list.indexOf(w); if (i >= 0) return { ...l, i }; } return null; };
+const nextOf = w => { const l = lessonOf(w); return l && l.list[l.i + 1]; };
+// 中正的打法說明有些用代號寫（吃飯_B+房子），改成看得懂的句子
+const how = key => {
+  const t = (desc[key] || "").replace(/["“”\s]/g, ""); if (!/[+＋_]/.test(t)) return t;
+  const ps = t.replace(/_[A-Z]\d*|。$/g, "").split(/[+＋]/);
+  return ps.length > 1 ? ps.map((x, i) => (i ? "再" : "先") + (x.length > 4 ? x : `比「${x}」`)).join("，") + "。" : t.replace(/^先打出(.+?)_[A-Z]/, "先比「$1」");
 };
-$("#addForm").onsubmit = async e => {
-  e.preventDefault(); const f = e.target, file = f.video.files[0], btn = $("#addBtn"), msg = $("#addNote");
-  if (!file) return; if (file.size > 30 * 1024 * 1024) { msg.textContent = "影片不能超過 30MB。"; return; }
-  btn.disabled = true; msg.classList.remove("warn");
+const clipOf = (w, key) => w.videos.find(v => v.key === key) || w.videos[0];
+
+// ── 手部偵測檔（約 17MB，只有第一次要下載）：打開首頁就先在背景抓；進到查或學的頁面才啟動，首頁動畫才不會卡 ──
+const FILES = ["wasm/vision_wasm_internal.wasm", "hand_landmarker.task", "pose_landmarker_lite.task"], TOTAL = 24750468;
+let got = 0, files = null, preparing = null;
+const download = () => files ??= Promise.all(FILES.map(async f => {
+  const r = await fetch(`../mediapipe/${f}`); if (!r.ok) throw new Error(r.status);
+  const rd = r.body.getReader(), all = [];
+  for (;;) { const { done, value } = await rd.read(); if (done) return new Uint8Array(await new Blob(all).arrayBuffer()); all.push(value); got += value.length; }
+})).catch(() => { files = null; return null; });
+function prepare() {
+  preparing ??= download().then(f => { got = TOTAL; return loadModels(f); });
+  preparing.catch(() => { preparing = null; }); return preparing;
+}
+if (!navigator.connection?.saveData) addEventListener("load", () => setTimeout(download, 1500));
+
+// ── 換頁：網址的 # 後面就是目前頁面，手機的上一頁也能用 ──
+let dictY = 0;          // 字典捲到哪裡：看完一個詞回來，停在原來的地方
+let players = [], origin = "#home", via = "#learn";          // via：從哪一頁點進單詞，看完就回哪一頁
+const PLACE = { "#home": "首頁", "#look": "查手語", "#learn": "學手語", "#dict": "字典" };
+function show(name) {
+  if (body.dataset.view === "dict") dictY = scrollY;
+  for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `v-${name}`;
+  body.dataset.view = name; players.forEach(p => p.stop?.()); players = []; scrollTo(0, 0);
+}
+async function route() {
+  const h = location.hash || "#home", at = h === "#cam" ? origin : h; if (h !== "#cam") closeCamera(); if (PLACE[h]) via = h;
+  document.querySelectorAll("header nav a").forEach(a => a.toggleAttribute("aria-current", a.hash === at || (at.startsWith("#w-") && a.hash === (via === "#home" ? "#look" : via))));
+  if (h === "#cam") { if (!round) location.replace("#home"); return; }
+  if (h === "#look") { show("look"); prepare(); lookList(); return; }
+  if (h === "#learn" || h === "#dict" || h.startsWith("#w-")) {
+    try { await ready; } catch { show("look"); put("#v-look .lead", "現在連不上字典，檢查網路後重新整理頁面。"); return; }
+    if (location.hash !== h) return; prepare();
+    const w = byId.get(+h.slice(3)); if (w) return wordPage(w);
+    if (h === "#dict") { show("dict"); return dictPage(); }
+    show("learn"); return learnPage();
+  }
+  show("home"); kick();
+}
+addEventListener("hashchange", route);
+document.querySelectorAll("[data-scroll]").forEach(a => a.onclick = e => { e.preventDefault(); $("#" + a.dataset.scroll).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); });
+
+// ── 首頁 ──
+let heroCovered = () => {};
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+{ // 主視覺：手在比的時候是問句，比完翻成答案
+  const CUES = [["學校", 0, 1.63], ["朋友", 4.07, 5.03], ["快樂", 7.47, 9.17], ["名字", 11.6, 12.7]], LEAVE = 0.75, LEN = 15.13;   // 詞、開始、答案出現
+  // 影片裡只有整隻手的光影，由 hands.js 畫到 #hero 上並加噪點；影片本身不顯示
+  const cv = $("#hero"), v = el("video", "heroSrc"), wide = matchMedia("(min-aspect-ratio: 1/1)"), go = () => v.play().catch(() => {});
+  v.muted = v.loop = v.playsInline = true; v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.preload = "auto"; v.setAttribute("aria-hidden", "true"); v.tabIndex = -1; cv.before(v);
+  let hands = null; try { hands = new Hands(cv, { hand: 0xe4c2c0, dark: 0x01395e, bg: 0x9db1c9 }); } catch { /* 不能畫就看 CSS 的靜態圖 */ }
+  const paint = () => { const w = cv.clientWidth, h = cv.clientHeight; if (!hands || !w || v.readyState < 2) return; const d = Math.max(1, Math.min(devicePixelRatio || 1, 2)); hands.draw(v, Math.round(w * d), Math.round(h * d), Math.max(1, Math.round(d * 0.8)), wide.matches ? 1 : 0); };
+  if (v.requestVideoFrameCallback) { const f = () => { paint(); v.requestVideoFrameCallback(f); }; v.requestVideoFrameCallback(f); } else { let t = -1; const f = () => { if (v.currentTime !== t) { t = v.currentTime; paint(); } requestAnimationFrame(f); }; f(); }
+  cv.addEventListener("webglcontextlost", () => { hands = null; const im = el("i"); im.id = "hero"; cv.replaceWith(im); });
+  const pick = () => { const n = wide.matches ? "pc" : "mo", t = v.currentTime; if (v.dataset.n === n) return; v.dataset.n = n; v.src = `hero-${n}.mp4`; v.currentTime = still ? 2.6 : t; if (!still) go(); };
+  new ResizeObserver(paint).observe(cv); v.onloadeddata = paint;
+  let shown = "", held = still;
+  const set = text => {
+    if (text === shown) return; const first = !shown; shown = text; const cs = [...text].map(c => el("i", "", c)); $("#ans").replaceChildren(...cs);
+    if (!first && !still) animate(cs, { translateY: ["0.55em", "0em"], rotateX: [-80, 0], opacity: [0, 1], duration: 420, delay: stagger(70), ease: "outBack(1.4)" });
+  };
+  const at = t => { let k = CUES.findLastIndex(([, s]) => t >= s - LEAVE + 0.35); if (t > LEN - 0.4) k = 0; return k < 0 ? 0 : k; };
+  const sync = () => { const t = v.currentTime, k = at(t), c = CUES[k]; set(t >= c[2] && t < LEN - 0.4 ? c[0] + "。" : "什麼？"); };
+  const loop = () => { sync(); if (!v.paused) requestAnimationFrame(loop); };
+  const hold = btn("暫停", () => { held = !v.paused; held ? v.pause() : go(); });
+  $("#heroCtl").append(btn("換一個手語", () => { const k = (at(v.currentTime) + 1) % CUES.length; v.currentTime = CUES[k][1] + 0.02; held = false; go(); sync(); }), hold);
+  v.onplay = () => { hold.textContent = "暫停"; loop(); }; v.onpause = () => { hold.textContent = "播放"; }; v.onseeked = () => { sync(); paint(); };
+  set("什麼？"); if (still) { hold.textContent = "播放"; } pick(); wide.addEventListener("change", pick); sync();
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) v.pause(); else if (!held) go(); }).observe($(".hero")); heroCovered = c => { c ? v.pause() : held || go(); };
+}
+// 往下捲的動畫：每一段算出 0 到 1 的進度交給 CSS 的 --p，畫面跟著手指走；往回捲就倒著播
+const scrubs = [], scrub = (node, at, set = p => node.style.setProperty("--p", p.toFixed(4))) => scrubs.push({ node, at, set });
+let moving = false;
+function kick() {
+  if (moving || still) return; moving = true;
+  const tick = () => {
+    if ($("#v-home").hidden) { moving = false; scrubs.forEach(s => { s.p = null; }); return; }
+    let more = false; const H = innerHeight;
+    for (const s of scrubs) {
+      const t = Math.max(0, Math.min(1, s.at(s.node.getBoundingClientRect(), H))), was = s.p; s.p = was == null || Math.abs(t - was) < 0.001 ? t : was + (t - was) * 0.2;   // 追著捲動位置走，滾輪一格一格也不會跳
+      if (s.p !== t) more = true; if (s.p !== was) s.set(s.p);
+    }
+    more ? requestAnimationFrame(tick) : (moving = false);
+  };
+  requestAnimationFrame(tick);
+}
+addEventListener("scroll", kick, { passive: true }); addEventListener("resize", kick);
+if (!still) {
+  const hero = $(".hero"); let covered = false;
+  scrub($("#open"), (r, H) => -r.top / H, p => { hero.style.setProperty("--p", p.toFixed(4)); if (covered !== p > 0.96) { covered = p > 0.96; heroCovered(covered); } });
+  scrub($("#flow"), (r, H) => (H - r.top) / (H + r.height));
+  scrub($(".two"), (r, H) => (H * 0.98 - r.top) / (H * 0.62));
+}
+// 三排詞：真的字典裡的詞，點了就去看示範
+const LANES = ["學校 謝謝 早餐 下雨 媽媽 開車 牛奶 今天 大學 咖啡 醫院 火車 爸爸 練習 香蕉 中午", "醫生 妹妹 麵包 朋友 明天 旅行 蘋果 哥哥 快樂 餐廳 感冒 捷運 上課 放心 家人 昨天", "老師 結婚 高鐵 休息 水果 名字 喜歡 晚上 畢業 便當 弟弟 走 健康 同學 生氣 早上"], HANDS = { 學校: "school", 朋友: "friend", 快樂: "happy", 名字: "name" };
+ready.then(() => {
+  put("#total", words.length.toLocaleString("en-US")); const by = new Map(words.map(w => [w.text, w]));
+  document.querySelectorAll(".lane").forEach((lane, i) => lane.replaceChildren(...LANES[i].split(" ").filter(t => by.has(t)).map(t => {
+    const a = el("a", "", t); a.href = `#w-${by.get(t).id}`; if (HANDS[t]) { const m = el("img"); m.src = `hand-${HANDS[t]}.webp`; m.alt = ""; m.width = 420; m.height = 240; a.append(m); } return a;
+  }))); kick();
+}).catch(() => { $("#flow").hidden = true; });
+// 標題捲到就自己播一次。做法參考 Codrops 的 ScrollBlurTypography
+if (!still) {
+  const split = h => {          // 拆成一個字一個字；念給螢幕報讀器的仍是整句
+    h.setAttribute("aria-label", h.textContent); const lines = [[]];
+    for (const n of h.childNodes) n.nodeName === "BR" ? lines.push([]) : lines.at(-1).push(...n.textContent.trim());
+    const all = []; h.replaceChildren(...lines.map(l => { const row = el("span", "line"); row.setAttribute("aria-hidden", "true"); row.append(...l.map(c => { const e = el("i", "", c); all.push(e); return e; })); return row; })); return all;
+  };
+  const once = (node, cs, from, to, ratio = 0.45) => { animate(cs, { ...from, duration: 0 }); new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); animate(cs, to); } }, { threshold: ratio }).observe(node); };
+  for (const h of document.querySelectorAll(".focus")) once(h, split(h), { opacity: 0, filter: "blur(14px)", scale: 1.25 }, { opacity: 1, filter: "blur(0px)", scale: 1, duration: 600, delay: stagger(45), ease: "outCubic" });
+  const seg = new Intl.Segmenter("zh-Hant", { granularity: "word" });
+  for (const p of document.querySelectorAll(".lit")) { const w = [...seg.segment(p.textContent)].map(x => el("span", "", x.segment)); p.replaceChildren(...w); scrub(p, (r, H) => (H * 0.95 - r.top) / (H * 0.42), x => w.forEach((e, i) => { e.style.opacity = Math.max(0.2, Math.min(1, x * (w.length + 8) - i)).toFixed(2); })); }
+}
+
+// ── 查手語 ──
+$("#lookStart").onclick = () => openCamera(null, "#look");
+let bestHit = null; $("#find").onsubmit = e => { e.preventDefault(); if (bestHit) location.hash = `w-${bestHit.id}`; };       // 按 Enter 就看第一個
+const TRY = "謝謝 學校 朋友 醫生 下雨 快樂 咖啡 明天";
+let lookPlayer = null, hoverT = 0; const fine = matchMedia("(hover: hover)").matches;
+function lookPeek(w) {
+  if (!lookPlayer?.box.isConnected) lookPlayer = new Player($("#lookPeek"), { controls: false }); if (!players.includes(lookPlayer)) { players.push(lookPlayer); lookPlayer.w = null; }
+  $("#lookShown").hidden = !w; if (!w) { lookPlayer.pause(); lookPlayer.w = null; return; } if (lookPlayer.w === w) return;
+  lookPlayer.w = w; lookPlayer.set(w.videos[0]); put("#lookWord", w.text); put("#lookDesc", how(w.videos[0].key)); mark("#found", w); $("#lookGo").onclick = () => { location.hash = `w-${w.id}`; };
+}
+const mark = (box, w) => $(box).querySelectorAll("button").forEach(b => b.classList.toggle("on", fine && b.textContent === w.text));   // 標出右邊正在播的是哪個詞
+// 詞的按鈕：滑過去先看示範，點下去進到完整頁面
+const wordBtn = (w, look) => { const b = btn(w.text, () => { location.hash = `w-${w.id}`; }, ""); if (fine) { b.onmouseenter = () => { clearTimeout(hoverT); hoverT = setTimeout(() => look(w), 150); }; b.onmouseleave = () => clearTimeout(hoverT); } return b; };
+async function lookList() {
+  await ready.catch(() => {}); if ($("#v-look").hidden) return; const q = $("#findBox").value.trim(), box = $("#found");
+  const tries = () => TRY.split(" ").map(t => words.find(w => w.text === t)).filter(Boolean);
+  let hit = q ? words.filter(w => w.text.includes(q)).sort((a, b) => a.text.length - b.text.length).slice(0, 12) : tries(), note = "";
+  if (!hit.length) {          // 沒有整個詞：先找句子裡有的詞（老師好 → 老師），再找有同一個字的，都沒有就給常用詞，不讓人卡住
+    hit = words.filter(w => w.text.length > 1 && q.includes(w.text)).sort((a, b) => b.text.length - a.text.length).slice(0, 8);
+    if (!hit.length) hit = words.filter(w => [...w.text].some(c => /\p{Script=Han}/u.test(c) && q.includes(c))).sort((a, b) => a.text.length - b.text.length).slice(0, 8);
+    note = hit.length ? `沒有「${q}」，找到相近的：` : `沒有「${q}」，先看看這些：`; if (!hit.length) hit = tries();
+  }
+  bestHit = q ? hit[0] : null; box.replaceChildren(...(note ? [el("p", "note", note)] : []), ...hit.map(w => wordBtn(w, lookPeek))); lookPeek(hit[0]);
+}
+$("#findBox").oninput = lookList;
+
+// ── 學手語：上面選情境，下面選詞，右邊先看一個 ──
+let openName = TOPICS[0][0], peeked = null, peekPlayer = null;
+function peek(w) {
+  if (matchMedia("(max-width: 760px)").matches) return;
+  if (!peekPlayer?.box.isConnected) { peekPlayer = new Player($("#peek"), { controls: false }); peeked = null; }
+  if (!players.includes(peekPlayer)) { players.push(peekPlayer); peeked = null; }
+  if (peeked === w) return; peeked = w; peekPlayer.set(w.videos[0]); put("#peekWord", w.text); put("#peekDesc", how(w.videos[0].key)); mark("#topicWords", w); put("#learnStart", `學「${w.text}」`); $("#learnStart").onclick = () => { location.hash = `w-${w.id}`; };
+}
+function learnPage() {
+  const tabs = $("#topics"), box = $("#topicWords");
+  const open = (name, move) => {
+    openName = name; const l = lessons.find(x => x.name === name); [...tabs.children].forEach(b => b.setAttribute("aria-pressed", b.textContent === name));
+    const bs = l.list.map(w => wordBtn(w, peek)); box.replaceChildren(...bs); peek(l.list[0]);
+    if (move && !still) animate(bs, { translateY: ["0.6em", "0em"], opacity: [0, 1], duration: 300, delay: stagger(22), ease: "outCubic" });
+  };
+  tabs.replaceChildren(...lessons.map(l => btn(l.name, () => open(l.name, true), "topic"))); open(openName, false);
+}
+
+// ── 字典：全部的詞排成一頁，常用的在前面；點分類就捲到那一類 ──
+function dictPage() {
+  const list = $("#dictList"), nav = $("#kinds");
+  if (!list.children.length) {
+    const jump = i => { const y = list.children[i].getBoundingClientRect().top + scrollY - (innerWidth <= 760 ? nav.offsetHeight + 8 : 16); scrollTo({ top: y, behavior: still ? "auto" : "smooth" }); };
+    list.replaceChildren(...groups.map(g => { const s = el("section"), h = el("h2", "", g.name), b = el("div", "words"); h.append(el("small", "", `${g.list.length} 個詞`)); b.append(...g.list.map(w => { const a = el("a", "", w.text); a.href = `#w-${w.id}`; return a; })); s.append(h, b); return s; }));
+    nav.replaceChildren(...groups.map((g, i) => btn(g.name, () => jump(i), "topic")));
+    put("#dictNote", `一共 ${words.length.toLocaleString("en-US")} 個詞，都可以對著鏡頭比。點一個，看示範、跟著比。`);
+    let on = -1; const sync = () => {
+      if ($("#v-dict").hidden) return; const line = innerWidth <= 760 ? nav.offsetHeight + 40 : 140; let k = 0;
+      for (let i = 0; i < list.children.length; i++) if (list.children[i].getBoundingClientRect().top <= line) k = i;
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) k = list.children.length - 1;
+      if (k === on) return; on = k; [...nav.children].forEach((b, i) => b.toggleAttribute("aria-current", i === k)); const b = nav.children[k]; nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, top: b.offsetTop - nav.clientHeight / 2 });
+    };
+    addEventListener("scroll", sync, { passive: true }); addEventListener("resize", sync); dictPage.sync = sync;
+  }
+  scrollTo(0, dictY); dictPage.sync();
+}
+
+// ── 一個詞 ──
+let clip = null;
+function wordPage(w) {
+  show("word"); const learn = via === "#learn", l = learn && lessonOf(w), p = new Player($("#wordPlayer")), nx = learn && nextOf(w); players.push(p); if (l) openName = l.name;
+  put("#wordStep", l ? `${l.name}　${l.i + 1} / ${l.list.length}` : ""); put("#wordTitle", w.text);
+  const use = v => { clip = v; p.set(v); put("#wordDesc", how(v.key)); $("#wordKinds").querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", w.videos[k] === v)); };
+  $("#wordKinds").replaceChildren(...(w.videos.length > 1 ? [el("span", "", `${w.videos.length} 種比法`), ...w.videos.map((v, k) => { const b = btn(k + 1, () => use(v), ""); b.setAttribute("aria-label", `第 ${k + 1} 種比法`); return b; })] : [])); use(w.videos[0]);
+  $("#wordTry").onclick = () => openCamera(w, `#w-${w.id}`, clip);
+  const pv = l && l.list[l.i - 1], turn = (x, tag, cls) => { const a = el("a", cls); a.href = x ? `#w-${x.id}` : via; a.append(el("small", "", tag), el("b", "", x ? x.text : PLACE[via])); return a; };
+  $("#wordTurn").replaceChildren(turn(pv, pv ? "上一個" : "回到", "prev"), ...(nx ? [turn(nx, "下一個", "next")] : []));
+}
+
+// ── 鏡頭：雙手放好 → 比 → 停在結果。不倒數：放好就能比，什麼時候開始由使用者決定 ──
+class SoftCapture extends Capture {      // 只在指尖畫淡淡的點，讓人知道手有被看到
+  draw(hands) {
+    const c = this.canvas, d = devicePixelRatio || 1, w = Math.round(c.clientWidth * d), h = Math.round(c.clientHeight * d);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    this.ctx.clearRect(0, 0, w, h); this.ctx.fillStyle = "rgba(255,255,255,.85)";
+    for (const x of hands) for (const i of [4, 8, 12, 16, 20]) { const p = x.landmarks[i]; this.ctx.beginPath(); this.ctx.arc(p[0] * w, p[1] * h, w / 150, 0, 7); this.ctx.fill(); }
+  }
+}
+const cam = $("#cam"), cap = new SoftCapture(cam, { canvas: $("#dots"), onFrame });
+let round = null, stream = null, session = "", segN = 0;      // round：這一輪的狀態，結果出來後就不再收畫面
+const say = (t, s = "") => { put("#say", t); put("#sub", s); };
+const READY_SEC = 0.5;                                          // 雙手放好多久就能開始
+const bar = x => { $("#time").toggleAttribute("data-run", x === null); $("#time i").style.transform = x === null ? "" : `scaleX(${Math.max(0, Math.min(1, x))})`; };   // null：還不知道要多久，來回跑
+const phase = p => { if (body.dataset.phase !== p) body.dataset.phase = p; };
+
+async function openCamera(target, from, clip) {
+  origin = from; const me = round = { target, clip, step: "open" }; location.hash = "cam"; show("cam"); phase("place"); say("準備一下"); bar(null); $("#acts").replaceChildren();
+  body.toggleAttribute("data-target", !!target);
+  if (target) { const p = new Player($("#camDemo"), { controls: false }); p.set(clip || target.videos[0]); players.push(p); } else $("#camDemo").replaceChildren();
+  if (!stream) {
+    say("請允許\u200b使用鏡頭");
+    let s; try { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }); }
+    catch (e) {
+      if (round !== me) return; const no = e.name === "NotAllowedError";
+      say(no ? "鏡頭沒有打開" : "找不到\u200b可以用的鏡頭", no ? "在網址列旁邊允許使用鏡頭，再試一次。" : "關掉其他正在用鏡頭的程式，再試一次。"); $("#acts").replaceChildren(btn("再試一次", () => openCamera(target, from, clip), "go")); return;
+    }
+    if (round !== me) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; cam.srcObject = s; session = crypto.randomUUID().replaceAll("-", ""); segN = 0; cap.fresh = true;
+  }
+  await Promise.race([cam.play().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+  if (cam.videoWidth) $("#stage").style.setProperty("--ar", cam.videoWidth / cam.videoHeight);
+  const tick = () => { bar(got < TOTAL ? got / TOTAL : null); say("準備一下", got < TOTAL ? `第一次會久一點，${Math.min(99, Math.round(100 * got / TOTAL))}%。` : "快好了。"); };
+  const timer = setInterval(() => round === me && tick(), 300);
+  try { await prepare(); if (round !== me) return; await cap.start(); } catch { if (round === me) { say("還沒準備好", "檢查網路後再試一次。"); $("#acts").replaceChildren(btn("再試一次", () => openCamera(target, from, clip), "go")); } return; } finally { clearInterval(timer); }
+  if (round !== me) return;
+  Object.assign(me, { step: "place", seg: new Segmenter(READY_SEC), n: ++segN, queue: [], parts: [], shots: [], at: performance.now(), tip: "", tipAt: 0 });
+  if (cap.fresh) { cap.fresh = false; cap.imgW = 640; cap.begin(false, true); } else cap.collect = true;
+}
+function rest() { cap.stop(); body.removeAttribute("data-guide"); }      // 停止收畫面，鏡頭留著待命
+function closeCamera() { round = null; rest(); cap.end(); stream?.getTracks().forEach(t => t.stop()); stream = null; cam.srcObject = null; }
+$("#camStop").onclick = () => { location.hash = origin; };
+let hiddenT = 0; document.addEventListener("visibilitychange", () => { clearTimeout(hiddenT); if (document.hidden && stream) hiddenT = setTimeout(() => { location.hash = origin; }, 60000); });
+
+// 位置對不對：胸前要入鏡，手才不會跑出畫面
+function placeTip(m, f) {
+  if (!m.known) return "none";
+  if ((m.shY + m.width) / m.H > 1.05) return "close";
+  return m.width / f.size[0] < 0.1 ? "far" : "";
+}
+const TIPS = { none: ["往後退，\u200b讓上半身入鏡", "現在看不到你的肩膀。"], close: ["再往後一點", "讓胸口也入鏡，手才不會跑出畫面。"], far: ["靠近一點", "手太小，看不清楚。"] };
+
+function onFrame(f) {
+  const r = round; if (!r?.seg) return;
+  const now = performance.now(), m = measure(f);
+  if (r.step === "place") {
+    r.seg.add(f); const t = placeTip(m, f); if (t !== r.tip) { r.tip = t; r.tipAt = now; }
+    if (m.known && m.width > 0) { const w = Math.max(256, Math.min(640, Math.round(f.size[0] * SHOULDER_PX / m.width / 32) * 32)); if (Math.abs(w - cap.imgW) >= 64) cap.imgW = w; }
+    const bad = t && now - r.tipAt > 500; body.toggleAttribute("data-guide", true); phase("place");
+    if (bad && (t === "none" || now - r.at < 5000)) { bar(0); return say(...TIPS[t]); }                // 太近或太遠只勸 5 秒，不擋人
+    if (!r.seg.ready) { bar(r.seg.progress); return say("雙手先放下", now - r.at > 5000 ? "放在腿上，先不要動。" : "放好就能開始。"); }
+    r.step = "go"; r.at = now; body.removeAttribute("data-guide");
+  }
+  if (r.step !== "go") return;
+  const ev = r.seg.add(f), live = ["SIGNING", "ENDING"].includes(r.seg.state);
+  if (ev?.type === "start") { r.start = ev.frames[0].timestamp; r.queue = ev.frames.filter(x => x.img); r.shots = r.queue.map(x => ({ t: x.timestamp, img: x.img })); }
+  else if (f.img && (live || ev?.type === "end")) { r.queue.push(f); r.shots.push({ t: f.timestamp, img: f.img }); }
+  if (ev?.type === "end") {
+    if (ev.valid) return finish(r, ev);
+    r.queue = []; r.parts = []; r.n = ++segN; r.at = now;
+  } else if (live && r.queue.length >= BATCH) { r.parts.push(api("/api/segment", { session, seg: r.n, target_id: null, frames: r.queue }).catch(() => {})); r.queue = []; }
+  if (live) { const left = MAX_SEGMENT - (f.timestamp - r.start); phase("sign"); bar(left / MAX_SEGMENT); say("正在看你比", left < 2 ? "快到 5 秒了，比完把手放下。" : "比完把手放下，就會出結果。"); }
+  else { phase("go"); say(r.target ? `請比「${r.target.text}」` : "請開始比", now - r.at > 7000 ? "還沒看到動作，把手舉到胸前比。" : "準備好就比，不用急。比完把手放下。"); }
+}
+// 用手按畫面時，手會被當成在比：按下去就放棄正在收的這一段
+addEventListener("pointerdown", () => { const r = round; if (r?.step === "go" && ["SIGNING", "ENDING"].includes(r.seg.state)) { r.seg.finish(0, 0, "hands_down"); r.queue = []; r.parts = []; r.n = ++segN; } }, true);
+
+async function finish(r, ev) {
+  r.step = "think"; rest(); phase("think"); bar(null); say("正在查字典");
+  r.shots = r.shots.filter(s => s.t < ev.end);
   try {
-    msg.textContent = "正在分析影片（以 0.5 倍速播放一遍）…";
-    const frames = await analyzeFile(addVideo, addCap); addCap.stop();
-    msg.textContent = "正在計算向量並寫入資料庫…";
-    const form = new FormData(); form.append("text", f.text.value.trim()); form.append("label", f.label.value.trim()); form.append("frames", JSON.stringify(frames)); form.append("video_file", file);
-    const d = await api("/api/admin/words", { method: "POST", form });
-    msg.textContent = `新增完成：用了 ${d.frames} 張畫面，字典現在有 ${d.dictionary_videos} 支示範影片。用這支影片自我檢查，最像的是「${d.check[0].text}」。`;
-    f.reset(); addVideo.hidden = true; await loadWords(); await loadAdmin();
-  } catch (err) { msg.textContent = err.message; msg.classList.add("warn"); }
-  finally { btn.disabled = false; }
-};
-
-// ── 分頁 ──
-const PAGES = ["recognize", "words", "me", "admin"];
-async function page() {
-  let id = location.hash.slice(1);
-  if (!PAGES.includes(id)) id = "recognize";
-  if ((id === "me" && !me) || (id === "admin" && me?.role !== "admin")) { id = "recognize"; history.replaceState(null, "", "#recognize"); if (!me) { loginMode(false); $("#login").showModal(); } }
-  document.querySelectorAll(".page").forEach(s => { s.hidden = s.id !== id; });
-  document.querySelectorAll(".nav a").forEach(a => a.setAttribute("aria-current", a.hash === `#${id}` ? "page" : "false"));
-  if (id !== "recognize") { stopAll(); if (camStream) { closeCamera(); cap.stop(); showVideo(false); status("等待輸入"); } }
-  else loadModels().catch(() => {});
-  try { if (id === "me") await loadMe(); if (id === "admin") await loadAdmin(); } catch (e) { alert(e.message); }
+    await Promise.all(r.parts);
+    const d = await api("/api/segment", { session, seg: r.n, target_id: null, frames: r.queue, end: true, end_t: ev.end, reason: ev.reason });
+    if (round !== r) return;
+    // 練習時，意思相同（also_ids）或手勢相同（共用同一支示範）的那一列就算比對了目標詞
+    const same = x => r.target && (x.also_ids?.includes(r.target.id) || r.target.videos.some(v => v.key === x.videos[0]));
+    r.list = d.result.top.map(x => ({ w: same(x) ? r.target : byId.get(x.word_id), key: x.videos[0] })).filter((x, i, all) => x.w && all.findIndex(y => y.w === x.w) === i);
+    r.list.length ? (r.target ? practiced(r) : found(r)) : failed(r, "這次沒看清楚", "手要在畫面裡，動作可以再大一點。");
+  } catch { if (round === r) failed(r, "連線斷了一下", "檢查網路後再比一次。"); }
 }
-addEventListener("hashchange", page);
-setSource("cam");
-await refreshMe();
-try { await loadWords(); } catch (e) { note(`無法載入詞表：${e.message}`, true); }
-page();
-window.__app = { loadFile, toggle, openDemo, setTarget: t => setTarget(byText.get(t) || null) };
+
+// ── 結果：停在這裡，不會因為手動了就換掉 ──
+const again = r => () => openCamera(r.target, origin, r.clip);
+function result(r, { title, sub, nodes = [], acts }) {
+  show("result"); put("#resTitle", title); put("#resSub", sub);
+  r.shots.length ? new Replay($("#mine"), r.shots, "你剛剛比的") : $("#mine").replaceChildren();
+  $("#resBody").replaceChildren(...nodes); $("#resActs").replaceChildren(...acts); $("#resTitle").focus({ preventScroll: true });
+}
+function figure(x, { pick = null, controls = false, label = x.w.text } = {}) {
+  const f = el("div", "fig"), host = el("div"); f.append(host); const p = new Player(host, { controls }); p.set(clipOf(x.w, x.key)); players.push(p);
+  const name = pick ? btn(label, pick, "name") : el("b", "name", label); f.append(name);
+  if (pick) p.v.onclick = pick; return f;
+}
+const failed = (r, title, sub) => result(r, { title, sub, acts: [btn("再比一次", again(r), "go"), btn("結束，關掉鏡頭", () => { location.hash = origin; })] });
+function found(r) {
+  const wrap = el("div", "figs"), others = el("div", "others");
+  result(r, { title: "你看到的\u200b是哪一個？", sub: "點最像的那個。", nodes: [wrap, others], acts: [btn("再比一次", again(r), "go"), btn("結束，關掉鏡頭", () => { location.hash = origin; })] });
+  wrap.append(...r.list.slice(0, 3).map(x => figure(x, { pick: () => meaning(r, x) })));
+  if (r.list.length > 3) others.append(btn("都不是，看其他可能的詞", () => others.replaceChildren(el("span", "", "其他可能："), ...r.list.slice(3).map(x => btn(x.w.text, () => meaning(r, x), "name")))));
+}
+function meaning(r, x) {
+  result(r, { title: `意思是\u200b「${x.w.text}」`, sub: how(x.key), acts: [btn("再查一個手語", again(r), "go"), btn("回到剛才的結果", () => found(r)), btn("練習比這個詞", () => { location.hash = `w-${x.w.id}`; })] });
+  const wrap = el("div", "figs two"); wrap.append(figure(x, { controls: true, label: "示範" })); $("#resBody").append(wrap);
+}
+function practiced(r) {
+  const t = r.target, i = r.list.findIndex(x => x.w === t), nx = via === "#learn" && nextOf(t), top = r.list[0], right = i === 0;
+  const learnt = r.clip?.key || t.videos[0].key, did = right ? top.key : learnt, nth = k => `第 ${t.videos.findIndex(v => v.key === k) + 1} 種比法`, other = did !== learnt;   // did：和你比的最像的那一種
+  const next = cls => btn(nx ? `學下一個「${nx.text}」` : `回到${PLACE[via]}`, () => { location.hash = nx ? `w-${nx.id}` : via; }, cls);
+  result(r, {
+    title: right ? `比對了，\u200b是「${t.text}」` : i > 0 ? `很接近\u200b「${t.text}」` : `看起來\u200b比較像「${top.w.text}」`,
+    sub: other ? `這個詞有 ${t.videos.length} 種比法。你比的是${nth(did)}，也是對的。` : right ? "" : "看看手的形狀、位置和方向差在哪裡。",
+    acts: right ? [next("go"), btn("再比一次", again(r))] : [btn("再比一次", again(r), "go"), next("quiet")]
+  });
+  const wrap = el("div", "figs two"); $("#resBody").append(wrap); wrap.append(figure({ w: t, key: did }, { controls: true, label: other ? nth(did) : `「${t.text}」的示範` }));
+  if (other) wrap.append(figure({ w: t, key: learnt }, { label: nth(learnt) }));
+  if (!right) wrap.append(figure(top, { label: `「${top.w.text}」的示範` }));
+}
+route();

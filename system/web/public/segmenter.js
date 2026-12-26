@@ -34,7 +34,8 @@ export function measure(f) {
 }
 
 export class Segmenter {
-  constructor() {
+  constructor(seed = SEED_SEC) {   // seed：雙手要放好多久才算準備好
+    this.seed = seed; this.progress = 0;
     this.state = "CALIBRATING"; this.ready = false; this.rest = null;   // rest：休息位置的高度（像素，Infinity = 手在畫面外）
     this.window = []; this.buffer = []; this.segment = [];
     this.upSince = this.downSince = null; this.cooldownUntil = 0; this.lastKnown = -1;
@@ -49,9 +50,10 @@ export class Segmenter {
   // 最近 1 秒雙手都放低、沒有在動 → 回傳休息位置，否則 null
   restSpot(m) {
     const low = m.known && (m.y === Infinity || m.y > m.shY + REST_LOW * m.width);
-    if (!low) { this.window = []; return null; }
-    this.window.push(m); this.window = this.window.filter(x => m.t - x.t <= SEED_SEC + 0.05);
-    if (m.t - this.window[0].t < SEED_SEC) return null;
+    if (!low) { this.window = []; this.progress = 0; return null; }
+    this.window.push(m); this.window = this.window.filter(x => m.t - x.t <= this.seed + 0.05);
+    this.progress = Math.min(1, (m.t - this.window[0].t) / this.seed);
+    if (m.t - this.window[0].t < this.seed) return null;
     const ys = this.window.map(x => x.y), fin = ys.filter(Number.isFinite);
     if (fin.length && fin.length < ys.length / 2) return Infinity;           // 大多時間手在畫面外
     if (!fin.length) return Infinity;

@@ -165,8 +165,8 @@ body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3;
 #v-word { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px clamp(28px, 5vw, 80px); padding: clamp(8px, 3vh, 40px) var(--pad); align-content: start; }
 /* 右邊只有一條左邊線：詞、比法、說明、按鈕都貼齊；頂端對齊影片上緣，上一個／下一個對齊影片下緣。排法參考 SignBSL、Auslan Signbank */
 .entry { display: flex; flex-direction: column; align-items: flex-start; }
-#v-word .step { margin: 0 0 10px; font-size: clamp(16px, 1vw, 20px); line-height: 1.4; }
-#v-word h1 { font-size: clamp(44px, 4.8vw, 100px); line-height: 1.15; margin-left: -.03em; }
+#v-word .step { margin: auto 0 10px; font-size: clamp(16px, 1vw, 20px); line-height: 1.4; }
+#v-word h1 { font-size: clamp(48px, 5.8vw, 116px); line-height: 1.15; margin-left: -.03em; }
 #wordKinds { margin-top: 18px; }
 #wordKinds { align-items: center; gap: 2px 8px; font-size: clamp(20px, 1.25vw, 25px); }
 #wordKinds span { margin-right: 10px; }
@@ -180,12 +180,11 @@ body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3;
 .turn .next { text-align: right; margin-left: auto; }
 #v-word .player video { max-height: calc(100dvh - 250px); }
 #wordTry { margin: 24px 0 0; }
-.also { margin-top: 12px; font-size: clamp(18px, 1.15vw, 22px); color: var(--soft); }
+.also { margin-top: 24px; font-size: clamp(18px, 1.15vw, 22px); color: var(--soft); }
 .also a { display: inline-flex; align-items: center; min-height: 44px; margin-left: 14px; font-weight: 700; color: var(--fg); text-decoration-color: var(--edge); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 #wordMore { align-self: stretch; margin-bottom: 26px; }
-#wordMore .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: clamp(28px, 4.5dvh, 48px) 0 0; }
-#wordMore .tile { padding: 0; border: 0; background: none; text-align: left; }
-#wordMore .tile span { display: block; margin-top: 6px; font-size: 17px; line-height: 1.4; color: var(--soft); }
+#wordMore h2 { margin-top: clamp(20px, 3.6dvh, 40px); font-size: clamp(20px, 1.4vw, 27px); }
+#wordMore .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
 
 /* 鏡頭 */
 body[data-view="cam"][data-phase="go"] { --bg: #cfdae6; }
@@ -273,7 +272,7 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
   #kinds [aria-pressed="true"] small { color: inherit; }
   #v-dict .main { padding-top: 22px; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; margin-top: 14px; }
-  #wordMore .tiles { gap: 10px; margin-top: 24px; }
+  #wordMore .tiles { gap: 10px; }
   .tile img { border-radius: 10px; }
   .tile b { margin-top: 5px; font-size: 18px; }
   /* 八個情境一次看得到，不用橫向捲 */

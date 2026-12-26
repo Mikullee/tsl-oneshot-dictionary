@@ -16,7 +16,7 @@ CREATE TABLE users (
 -- 詞彙。level 與 test_* 來自離線評估（輪流考）；管理員新增的詞沒有評估資料。
 CREATE TABLE words (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  text        VARCHAR(32) NOT NULL UNIQUE,
+  text        VARCHAR(32) COLLATE utf8mb4_bin NOT NULL UNIQUE,   -- 大小寫視為不同的詞（LINE、line）
   level       ENUM('best','good','likely','hard','few','new') NOT NULL DEFAULT 'new',
   test_count  INT UNSIGNED NOT NULL DEFAULT 0,
   test_top1   INT UNSIGNED NOT NULL DEFAULT 0,
@@ -32,12 +32,14 @@ CREATE TABLE words (
 CREATE TABLE sign_videos (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   word_id     INT UNSIGNED NOT NULL,
-  video_key   VARCHAR(16) NOT NULL UNIQUE,
+  video_key   VARCHAR(16) NOT NULL,
   label       VARCHAR(64) NOT NULL,
   ccu_path    VARCHAR(255) NULL,
   local_file  VARCHAR(255) NULL,
   embedding   BLOB NOT NULL,
   created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_word_video (word_id, video_key),   -- 手勢相同的詞共用同一支影片，所以同一支可以屬於好幾個詞
+  INDEX idx_video_key (video_key),
   CONSTRAINT fk_videos_word FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

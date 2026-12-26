@@ -290,7 +290,9 @@ async function finish(r, ev) {
     await Promise.all(r.parts);
     const d = await api("/api/segment", { session, seg: r.n, target_id: null, frames: r.queue, end: true, end_t: ev.end, reason: ev.reason });
     if (round !== r) return;
-    r.list = d.result.top.map(x => ({ w: byId.get(x.word_id), key: x.videos[0] })).filter(x => x.w);
+    // 練習時，意思相同（also_ids）或手勢相同（共用同一支示範）的那一列就算比對了目標詞
+    const same = x => r.target && (x.also_ids?.includes(r.target.id) || r.target.videos.some(v => v.key === x.videos[0]));
+    r.list = d.result.top.map(x => ({ w: same(x) ? r.target : byId.get(x.word_id), key: x.videos[0] })).filter((x, i, all) => x.w && all.findIndex(y => y.w === x.w) === i);
     r.list.length ? (r.target ? practiced(r) : found(r)) : failed(r, "這次沒看清楚", "手要在畫面裡，動作可以再大一點。");
   } catch { if (round === r) failed(r, "連線斷了一下", "檢查網路後再比一次。"); }
 }

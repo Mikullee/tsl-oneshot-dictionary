@@ -13,7 +13,7 @@ Taiwan Sign Language Recognition。對著鏡頭比一個台灣手語，系統會
 | | Top-1 | Top-5 | Top-10 |
 |---|---|---|---|
 | 一個模型（Logos），每支影片算一次 | 68.3% | 89.5% | 92.4% |
-| **兩個模型，每支影片算一次** | **74.5%** | **92.0%** | **94.4%** |
+| 兩個模型，每支影片算一次 | 74.5% | 92.0% | 94.4% |
 | 兩個模型，每個詞算一次（測到 1,376 個詞） | 63.5% | 87.8% | 90.6% |
 | 組員在家錄的影片（3 人、31 詞、270 支） | 76.3% | 92.2% | 97.0% |
 
@@ -22,11 +22,9 @@ Taiwan Sign Language Recognition。對著鏡頭比一個台灣手語，系統會
 - 目前版本沒有再考「正式測試」，下面的正式測試成績屬於第一版。
 - 查一次的運算時間中位數是 0.29 秒（含顯示卡運算，不含手機偵測和網路）。
 
-最大的限制是每個詞的影片太少。收錄標準、3,798 詞完整版的成績、瓶頸，以及和國外研究的比較，見 [optimize/FINAL_VERSIONS.md](optimize/FINAL_VERSIONS.md)；參考過的方法見 [optimize/LITERATURE.md](optimize/LITERATURE.md)。
+最大的限制是每個詞的影片太少。收錄標準、3,798 詞的成績和限制寫在 [optimize/FINAL_VERSIONS.md](optimize/FINAL_VERSIONS.md)，參考的研究和試過的方法寫在 [optimize/LITERATURE.md](optimize/LITERATURE.md)。
 
 ## 第一版的成績（1,000 詞，只用 Logos）
-
-以下是第一版的實驗，也是目前版本的基礎。
 
 ### 輪流考
 

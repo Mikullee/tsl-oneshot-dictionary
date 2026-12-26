@@ -15,19 +15,19 @@
 | 詞表、示範影片、練習指定的詞 | ✓ | ✓ |
 | 保存練習紀錄、看「我的練習」 | | ✓ |
 
-沒有管理員。加詞由開發者處理：準備 1 支示範影片，用 `optimize/build_site.py` 重做字典檔，再重建資料庫，不必重新訓練模型。
+加詞由開發者處理：準備 1 支示範影片，用 `optimize/build_site.py` 重做字典檔，再重建資料庫，不必重新訓練模型。
 
 ## 介面
-只有一種介面（`web/public/`），分成三個入口：
+程式在 `web/public/`，有四個入口：
 
 | 入口 | 說明 |
 |---|---|
 | 查手語 `#look` | 對著鏡頭比一個詞，從最像的幾個裡挑；也可以打中文找示範 |
 | 學手語 `#learn` | 依情境挑生活常用的詞，看示範、跟著比 |
-| 字典 `#dict` | 所有可以比的詞，分兩大區、17 類（`groups.json`，由 `optimize/make_groups.py` 從 `word_groups.txt` 產生）。縮圖由 `optimize/make_thumbs.py` 從示範影片產生，放在 `THUMB_DIR`，不進 git；容易看錯的詞在 `signs.json`（`optimize/make_signs.py`） |
+| 字典 `#dict` | 所有可以比的詞，分兩大區、17 類 |
 | 登入 `#me` | 註冊、登入，看自己練過哪些詞、最好第幾名。不登入也能查和學 |
 
-上傳影片辨識只有 API，沒有畫面。
+字典頁的分類是 `groups.json`（`optimize/make_groups.py` 產生），容易看錯的詞是 `signs.json`（`optimize/make_signs.py` 產生）。示範縮圖由 `optimize/make_thumbs.py` 產生，放在 `THUMB_DIR`，不在 GitHub 上。
 
 ## 自動切段
 在瀏覽器判斷（`web/public/segmenter.js`），時間規則和訓練時相同：

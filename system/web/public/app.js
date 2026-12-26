@@ -69,7 +69,7 @@ if (!navigator.connection?.saveData) addEventListener("load", () => setTimeout(d
 // ── 換頁：網址的 # 後面就是目前頁面，手機的上一頁也能用 ──
 let dictY = 0;          // 字典捲到哪裡：看完一個詞回來，停在原來的地方
 let players = [], origin = "#home", via = "#learn";          // via：從哪一頁點進單詞，看完就回哪一頁
-const PLACE = { "#home": "首頁", "#look": "查手語", "#learn": "學手語", "#dict": "字典" };
+const PLACE = { "#home": "首頁", "#look": "查手語", "#learn": "學手語", "#dict": "字典", "#me": "我的練習" };
 function show(name) {
   if (body.dataset.view === "dict") dictY = scrollY;
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `v-${name}`;
@@ -80,6 +80,7 @@ async function route() {
   document.querySelectorAll("header nav a").forEach(a => a.toggleAttribute("aria-current", a.hash === at || (at.startsWith("#w-") && a.hash === (via === "#home" ? "#look" : via))));
   if (h === "#cam") { if (!round) location.replace("#home"); return; }
   if (h === "#look") { show("look"); prepare(); lookList(); return; }
+  if (h === "#me") { show("me"); return mePage(); }
   if (h === "#learn" || h === "#dict" || h.startsWith("#w-")) {
     try { await ready; } catch { show("look"); put("#v-look .lead", "現在連不上字典，檢查網路後重新整理頁面。"); return; }
     if (location.hash !== h) return; prepare();
@@ -245,6 +246,38 @@ function wordPage(w) {
   $("#wordTurn").replaceChildren(turn(pv, pv ? "上一個" : "回到", "prev"), ...(nx ? [turn(nx, "下一個", "next")] : []));
 }
 
+// ── 登入與練習紀錄 ──
+let user = null, joining = false;
+const setUser = u => { user = u; put("#meLink", u ? "我的" : "登入"); };
+const who = api("/api/auth/me").then(d => setUser(d.user)).catch(() => {});
+async function mePage() {
+  await who; if (location.hash !== "#me") return;
+  $("#sign").hidden = !!user; $("#log").hidden = true; $("#meOut").replaceChildren();
+  if (!user) {
+    put("#meTitle", "記住你練過的詞"); put("#meNote", "登入後，只記練了哪個詞、排第幾名，不存你的影像。不登入也能查和學。");
+    put("#signTitle", joining ? "註冊" : "登入"); put("#signGo", joining ? "註冊" : "登入"); put("#signSwap", joining ? "已經有帳號，去登入" : "還沒有帳號，去註冊"); put("#signMsg", "");
+    const f = $("#sign"); $("#nickRow").hidden = !joining; f.display_name.required = joining; f.password.autocomplete = joining ? "new-password" : "current-password"; return;
+  }
+  const mine = user; put("#meTitle", "我的練習"); put("#meNote", `${user.display_name}，你好。`);
+  $("#meOut").append(btn("登出", async () => { try { await api("/api/auth/logout", {}); } catch { return put("#meNote", "登出沒有成功，請再按一次。"); } setUser(null); if (location.hash === "#me") mePage(); }));
+  put("#logTitle", "練過的詞"); put("#logNote", "讀取中"); $("#logList").replaceChildren(); $("#log").hidden = false;
+  try {
+    const [d] = await Promise.all([api("/api/me/practice"), ready]); if (location.hash !== "#me" || user !== mine) return;
+    const s = d.summary; put("#logNote", s.total ? `練了 ${s.words} 個詞，共 ${s.total} 次，其中 ${s.top1} 次一比就對。` : "還沒有紀錄。選一個詞跟著比，結果就會出現在這裡。");
+    $("#logList").replaceChildren(...d.words.map(x => [byId.get(x.id), x]).filter(([w]) => w).map(([w, x]) => { const t = tile(w); t.append(el("small", "", `${x.tries} 次，${x.best ? `最好第 ${x.best} 名` : "還沒進前 10 名"}`)); return t; }));
+    if (!s.total) { const a = el("a", "go", "去學手語"); a.href = "#learn"; $("#logList").append(a); }
+  } catch (e) { if (user !== mine || location.hash !== "#me") return; if (e.message === "請先登入") { setUser(null); return mePage(); } put("#logNote", "現在讀不到紀錄，檢查網路後重新整理頁面。"); }
+}
+$("#signSwap").onclick = () => { joining = !joining; mePage(); };
+$("#sign").onsubmit = async e => {
+  e.preventDefault(); const f = e.target, b = $("#signGo"), v = { username: f.username.value.trim(), password: f.password.value }; if (joining) v.display_name = f.display_name.value.trim();
+  if (joining && !v.display_name) return put("#signMsg", "請填暱稱。");
+  b.disabled = true; put("#signMsg", "");
+  try { await api(`/api/auth/${joining ? "register" : "login"}`, v); setUser((await api("/api/auth/me")).user); f.reset(); joining = false; if (location.hash === "#me") mePage(); }
+  catch (err) { put("#signMsg", /[\u4e00-\u9fff]/.test(err.message) ? err.message : "連不上，檢查網路後再試一次。"); }
+  finally { b.disabled = false; }
+};
+
 // ── 鏡頭：雙手放好 → 比 → 停在結果。不倒數：放好就能比，什麼時候開始由使用者決定 ──
 class SoftCapture extends Capture {      // 只在指尖畫淡淡的點，讓人知道手有被看到
   draw(hands) {
@@ -327,7 +360,7 @@ async function finish(r, ev) {
   r.shots = r.shots.filter(s => s.t < ev.end);
   try {
     await Promise.all(r.parts);
-    const d = await api("/api/segment", { session, seg: r.n, target_id: null, frames: r.queue, end: true, end_t: ev.end, reason: ev.reason });
+    const d = await api("/api/segment", { session, seg: r.n, target_id: r.target?.id ?? null, target_keys: r.target?.videos.map(v => v.key) ?? [], frames: r.queue, end: true, end_t: ev.end, reason: ev.reason });
     if (round !== r) return;
     // 練習時，意思相同（also_ids）或手勢相同（共用同一支示範）的那一列就算比對了目標詞
     const same = x => r.target && (x.also_ids?.includes(r.target.id) || r.target.videos.some(v => v.key === x.videos[0]));

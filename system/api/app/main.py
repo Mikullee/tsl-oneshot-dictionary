@@ -135,10 +135,10 @@ def log_recognition(user, mode, top, frames, ms):
         return cur.lastrowid
 
 
-def save_practice(user, target_id, top, rec_id):
+def save_practice(user, target_id, top, rec_id, keys=()):
     if not user or not target_id:
         return None
-    rank = next((i + 1 for i, x in enumerate(top) if target_id in (x["word_id"], *x["also_ids"])), None)
+    rank = next((i + 1 for i, x in enumerate(top) if target_id in (x["word_id"], *x["also_ids"]) or x["videos"][0] in keys), None)   # 手勢相同（同一支示範）也算比對
     with db.cursor() as cur:
         cur.execute("SELECT id FROM words WHERE id=%s", (target_id,))
         if cur.fetchone():
@@ -147,14 +147,14 @@ def save_practice(user, target_id, top, rec_id):
     return rank
 
 
-def recognize(items, mode, user, target_id):
+def recognize(items, mode, user, target_id, keys=()):
     t = time.time()
     top, err, used = engine.predict(items)
     ms = round(1000 * (time.time() - t))
     if not top:
         return dict(top=[], used=0, message=err, ms=ms)
     rec_id = log_recognition(user, mode, top, used, ms)
-    return dict(top=top, used=used, ms=ms, rank=save_practice(user, target_id, top, rec_id))
+    return dict(top=top, used=used, ms=ms, rank=save_practice(user, target_id, top, rec_id, keys))
 
 
 class StreamIn(BaseModel):
@@ -199,6 +199,7 @@ class SegmentIn(BaseModel):
     end_t: float | None = None
     reason: str = Field(default="hands_down", pattern=r"^(hands_down|timeout)$")
     target_id: int | None = None
+    target_keys: list[str] = Field(default=[], max_length=40)   # 目標詞的示範影片
 
 
 SEGMENT_FRAMES = 240     # 一段最多收的格數（5 秒、每秒 30 格，再留一點餘裕）
@@ -232,7 +233,7 @@ def segment(body: SegmentIn, request: Request, user=Depends(current_user)):
     if len(seg) < 4:
         return dict(ok=True, result=dict(index=body.seg, reason=body.reason, seconds=0, top=[], message="這段太短"))
     return dict(ok=True, result=dict(index=body.seg, reason=body.reason, seconds=round(seg[-1]["t"] - seg[0]["t"], 2),
-                                     **recognize(seg, "auto", user, body.target_id)))
+                                     **recognize(seg, "auto", user, body.target_id, body.target_keys)))
 
 
 class PredictIn(BaseModel):

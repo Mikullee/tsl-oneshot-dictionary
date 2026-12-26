@@ -129,7 +129,7 @@ body:is([data-view="look"], [data-view="learn"]) header { position: absolute; in
 #topicWords button { justify-self: start; min-height: 60px; text-align: left; font: 700 clamp(24px, 2.3vw, 36px)/1.4 var(--serif); white-space: nowrap; border: 0; }
 
 /* 字典：左邊的分類一個畫面看得完、捲動時留著；右邊一格一個詞 */
-body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3; }
+body:is([data-view="dict"], [data-view="me"]) header { position: absolute; inset: 0 0 auto; z-index: 3; }
 #v-dict { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); }
 #v-dict .side { padding-block: 0; min-height: 100dvh; }
 .rail { position: sticky; top: 0; align-self: stretch; max-height: 100dvh; padding: 92px 0 20px 18px; margin-left: -18px; overflow-y: auto; scrollbar-width: none; }
@@ -146,6 +146,19 @@ body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3;
 .tile img { display: block; width: 100%; height: auto; aspect-ratio: 4/3; object-fit: cover; border-radius: 14px; background: var(--night); }
 .tile b { display: block; margin-top: 8px; font: 700 clamp(20px, 1.4vw, 24px)/1.35 var(--serif); }
 @media (hover: hover) { .tile:hover img { box-shadow: 0 0 0 4px var(--btn); } }
+
+/* 登入與練習紀錄 */
+#v-me { grid-template-columns: minmax(250px, 420px) minmax(0, 1fr); }
+#v-me .side { padding-right: 28px; }
+#sign { width: min(100%, 420px); }
+#signTitle { font-family: inherit; }
+#sign label { display: block; margin-top: 22px; }
+#sign input { display: block; width: 100%; min-height: 52px; border: 0; border-bottom: 3px solid var(--ink); border-radius: 0; background: none; font-size: 20px; }
+#sign input:focus { outline: 0; border-bottom-width: 5px; }
+#signMsg { margin-top: 14px; font-weight: 700; }
+#signMsg:empty { display: none; }
+.tile small { display: block; font-size: 15px; line-height: 1.5; color: var(--soft); }
+#logList .go { grid-column: 1 / -1; justify-self: start; }
 
 /* 影片 */
 .player { position: relative; border-radius: 22px; overflow: hidden; background: var(--night); }
@@ -266,6 +279,9 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
   #wordTry { align-self: stretch; margin: 22px 0 0; }
   .shown { gap: 12px; margin-top: 18px; }
   .pick h1 { padding: 0; }
+  #v-me { grid-template-columns: minmax(0, 1fr); }
+  #v-me .row { margin-top: 10px; }
+  #sign .row { margin-top: 24px; }
   /* 字典：分類變成上面一條可以左右滑的列，捲動時停在最上面 */
   #v-dict { display: block; }
   #v-dict .side, .rail { display: contents; }
@@ -309,4 +325,4 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* 很窄的手機：網站名稱比較長，縮小才放得下選單 */
-@media (max-width: 430px) { header { gap: 8px; font-size: clamp(13px, 4.2vw, 16px); } header nav { gap: clamp(8px, 2.8vw, 12px); } }
+@media (max-width: 430px) { header { gap: 8px; font-size: clamp(12.5px, 3.95vw, 16px); } header nav { gap: clamp(7px, 2.2vw, 10px); } }

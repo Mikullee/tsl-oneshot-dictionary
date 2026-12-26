@@ -9,7 +9,7 @@
 <body data-view="home">
 <header>
   <a class="brand" href="#home">TSLR：台灣手語辨識</a>
-  <nav><a href="#look">查手語</a><a href="#learn">學手語</a><a href="#dict">字典</a></nav>
+  <nav><a href="#look">查手語</a><a href="#learn">學手語</a><a href="#dict">字典</a><a href="#me" id="meLink">登入</a></nav>
 </header>
 <main>
   <!-- 首頁：主視覺、介紹、選單 -->
@@ -75,6 +75,22 @@
   <div class="view split" id="v-dict" hidden>
     <section class="side pick"><div class="rail"><h2>整本字典</h2><div id="kinds" role="group" aria-label="分類"></div></div></section>
     <section class="main"><h1 id="kindName"></h1><div id="kindList" class="tiles"></div></section>
+  </div>
+
+  <!-- 登入與練習紀錄：不登入也能查和學，登入只是為了記住練過的詞 -->
+  <div class="view split" id="v-me" hidden>
+    <section class="side pick"><h1 id="meTitle"></h1><p class="lead" id="meNote"></p><p class="row" id="meOut"></p></section>
+    <section class="main">
+      <form id="sign" hidden>
+        <h2 id="signTitle"></h2>
+        <label id="nickRow">暱稱<input name="display_name" maxlength="32" autocomplete="nickname"></label>
+        <label>帳號<input name="username" required pattern="[A-Za-z0-9_]{3,32}" title="3 到 32 個英文字母、數字或底線" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>密碼<input name="password" type="password" required minlength="8" maxlength="128"></label>
+        <p id="signMsg" role="alert"></p>
+        <p class="row"><button class="go" id="signGo"></button><button class="quiet" id="signSwap" type="button"></button></p>
+      </form>
+      <div id="log" hidden><h2 id="logTitle"></h2><p class="lead" id="logNote"></p><div id="logList" class="tiles"></div></div>
+    </section>
   </div>
 
   <!-- 一個詞：看示範 -->

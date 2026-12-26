@@ -8,12 +8,11 @@ CREATE TABLE users (
   username      VARCHAR(32)  NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   display_name  VARCHAR(32)  NOT NULL,
-  role          ENUM('admin','user') NOT NULL DEFAULT 'user',
   created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 詞彙。level 與 test_* 來自離線評估（輪流考）；管理員新增的詞沒有評估資料。
+-- 詞彙。level 與 test_* 來自離線評估（輪流考）；沒測過的詞是 0。
 CREATE TABLE words (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   text        VARCHAR(32) COLLATE utf8mb4_bin NOT NULL UNIQUE,   -- 大小寫視為不同的詞（LINE、line）
@@ -21,14 +20,11 @@ CREATE TABLE words (
   test_count  INT UNSIGNED NOT NULL DEFAULT 0,
   test_top1   INT UNSIGNED NOT NULL DEFAULT 0,
   test_top10  INT UNSIGNED NOT NULL DEFAULT 0,
-  source      ENUM('ccu','custom') NOT NULL DEFAULT 'ccu',
-  created_by  INT UNSIGNED NULL,
-  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_words_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 示範影片：一個詞可以有多種打法，每種打法一支影片、一個 768 維向量。
--- ccu_path 有值時直接播放中正辭典官網的影片；local_file 是本機備份或管理員上傳的影片。
+-- 示範影片：一個詞可以有多種打法，每種打法一支影片、一個向量。
+-- ccu_path 有值時直接播放中正辭典官網的影片；local_file 是本機備份。
 CREATE TABLE sign_videos (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   word_id     INT UNSIGNED NOT NULL,

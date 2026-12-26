@@ -12,7 +12,7 @@ RUN pip install -r requirements.txt
 
 COPY app ./app
 COPY seed ./seed
-RUN useradd -m -u 10001 app && mkdir -p /data/media && chown -R app /data
+RUN useradd -m -u 10001 app
 USER app
 
 EXPOSE 8000

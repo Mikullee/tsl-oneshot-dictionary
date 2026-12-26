@@ -36,8 +36,6 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       SESSION_SECRET: ${SESSION_SECRET}
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       USER_USERNAME: ${USER_USERNAME}
       USER_PASSWORD: ${USER_PASSWORD}
       GPU_GB: ${GPU_GB:-3}
@@ -46,7 +44,6 @@ services:
     volumes:
       - ${MODEL_DIR}:/models:ro
       - ${CCU_VIDEO_DIR}:/videos/ccu:ro
-      - media:/data/media
     deploy:
       resources:
         reservations:
@@ -77,4 +74,3 @@ services:
 
 volumes:
   db_data:
-  media:

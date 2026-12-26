@@ -39,7 +39,7 @@ const ready = Promise.all([api("/api/words"), data("desc.json"), data("groups.js
   }
   words = [...byText.values()]; desc = d || {}; signs = s || {}; for (const w of words) for (const v of w.videos) byKey.has(v.key) ? byKey.get(v.key).push(w) : byKey.set(v.key, [w]);   // 手勢相同的詞共用一支示範
   groups = (g || []).map(([name, list, head]) => ({ name, head, list: list.map(t => byText.get(t)).filter(Boolean) })); const placed = new Set(groups.flatMap(x => x.list)), rest = words.filter(w => !placed.has(w));
-  if (rest.length) groups.push({ name: groups.length ? "其他" : "所有的詞", list: rest });          // 管理員新加的詞還沒有分類
+  if (rest.length) groups.push({ name: groups.length ? "其他" : "所有的詞", list: rest });          // 新加的詞還沒有分類
   lessons = TOPICS.map(([name, list]) => ({ name, list: list.split(" ").map(t => byText.get(t)).filter(w => w && w.level !== "hard") }));
 });
 const lessonOf = w => { for (const l of lessons) { const i = l.list.indexOf(w); if (i >= 0) return { ...l, i }; } return null; };

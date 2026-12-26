@@ -106,7 +106,7 @@ export class Capture {
   }
 }
 
-// 上傳的影片：以 0.5 倍速播放一遍並收集畫面（管理員新增詞彙也用這個）
+// 上傳的影片：以 0.5 倍速播放一遍並收集畫面
 export async function analyzeFile(video, capture) {
   await capture.start();
   video.pause(); video.currentTime = 0; video.loop = false; video.playbackRate = 0.5; video.muted = true;

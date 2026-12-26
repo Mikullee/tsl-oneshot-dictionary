@@ -4,18 +4,17 @@
 詞彙：GET /api/words、GET /api/videos/{key}
 帳號：POST /api/auth/register|login|logout、GET /api/auth/me
 練習：GET /api/me/practice
-管理：GET /api/admin/stats、POST /api/admin/words、DELETE /api/admin/words/{id}
+加詞：沒有網頁功能，由開發者重做字典檔（optimize/build_site.py）
 """
 import json
 import os
 import re
 import threading
 import time
-import secrets
 from collections import defaultdict, deque
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -25,7 +24,6 @@ from .segmenter import AutoSegmenter, parse
 
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
 CCU_VIDEO_DIR = os.environ.get("CCU_VIDEO_DIR", "/videos/ccu")
-MEDIA_DIR = os.environ.get("MEDIA_DIR", "/data/media")
 SEED_FILE = os.path.join(os.path.dirname(__file__), "..", "seed", "words.json")
 MAX_SESSIONS = 60
 SESSION_IDLE = 120
@@ -46,20 +44,18 @@ def seed():
             z = np.load(os.path.join(MODEL_DIR, "dictionary_site.npz" if site else "dictionary1000.npz"))
             emb = {str(k): v.astype(np.float32) for k, v in zip(z["videos"], z["emb_finetuned"])}
             for w in json.load(open(os.path.join(MODEL_DIR, "words.json") if site else SEED_FILE, encoding="utf-8")):
-                cur.execute("INSERT INTO words (text, level, test_count, test_top1, test_top10, source) VALUES (%s,%s,%s,%s,%s,'ccu')",
+                cur.execute("INSERT INTO words (text, level, test_count, test_top1, test_top10) VALUES (%s,%s,%s,%s,%s)",
                             (w["text"], w["level"], w["test_count"], w["test_top1"], w["test_top10"]))
                 wid = cur.lastrowid
                 for v in w["videos"]:
                     local = f"{v['key']}.mp4" if os.path.exists(os.path.join(CCU_VIDEO_DIR, f"{v['key']}.mp4")) else None
                     cur.execute("INSERT INTO sign_videos (word_id, video_key, label, ccu_path, local_file, embedding) VALUES (%s,%s,%s,%s,%s,%s)",
                                 (wid, v["key"], v["label"], v["ccu_path"], local, emb[v["key"]].tobytes()))
-        for role in ("admin", "user"):
-            name, pw = os.environ.get(f"{role.upper()}_USERNAME"), os.environ.get(f"{role.upper()}_PASSWORD")
-            if name and pw:
-                cur.execute("SELECT id FROM users WHERE username=%s", (name,))
-                if not cur.fetchone():
-                    cur.execute("INSERT INTO users (username, password_hash, display_name, role) VALUES (%s,%s,%s,%s)",
-                                (name, auth.hash_password(pw), "管理員" if role == "admin" else "測試使用者", role))
+        name, pw = os.environ.get("USER_USERNAME"), os.environ.get("USER_PASSWORD")   # 測試帳號
+        if name and pw:
+            cur.execute("SELECT id FROM users WHERE username=%s", (name,))
+            if not cur.fetchone():
+                cur.execute("INSERT INTO users (username, password_hash, display_name) VALUES (%s,%s,'測試使用者')", (name, auth.hash_password(pw)))
 
 
 def reload_dictionary():
@@ -75,7 +71,6 @@ def startup():
     global engine
     if len(auth.SECRET) < 32:
         raise RuntimeError("SESSION_SECRET 至少要 32 個字元")
-    os.makedirs(MEDIA_DIR, exist_ok=True)
     db.wait_ready()
     seed()
     engine = Engine(MODEL_DIR, temperature=float(os.environ.get("TEMPERATURE", "0.064")), gpu_gb=float(os.environ.get("GPU_GB", "3")))
@@ -112,19 +107,13 @@ def current_user(request: Request):
     if uid is None:
         return None
     with db.cursor() as cur:
-        cur.execute("SELECT id, username, display_name, role FROM users WHERE id=%s", (uid,))
+        cur.execute("SELECT id, username, display_name FROM users WHERE id=%s", (uid,))
         return cur.fetchone()
 
 
 def require_user(user=Depends(current_user)):
     if not user:
         raise HTTPException(401, "請先登入")
-    return user
-
-
-def require_admin(user=Depends(require_user)):
-    if user["role"] != "admin":
-        raise HTTPException(403, "需要管理員權限")
     return user
 
 
@@ -263,7 +252,7 @@ def predict(body: PredictIn, request: Request, user=Depends(current_user)):
 @app.get("/api/words")
 def words():
     with db.cursor() as cur:
-        cur.execute("SELECT id, text, level, test_count, test_top1, test_top10, source FROM words ORDER BY id")
+        cur.execute("SELECT id, text, level, test_count, test_top1, test_top10 FROM words ORDER BY id")
         ws = cur.fetchall()
         cur.execute("SELECT word_id, video_key, label, ccu_path, local_file IS NOT NULL AS has_local FROM sign_videos ORDER BY id")
         vids = defaultdict(list)
@@ -277,7 +266,7 @@ def words():
 @app.get("/api/videos/{key}")
 def video(key: str, request: Request):
     """本機的示範影片：只給本站網頁裡的 <video> 播放，不提供直接下載"""
-    if not re.fullmatch(r"[vc]\d{4,6}", key):
+    if not re.fullmatch(r"v\d{4,6}", key):
         raise HTTPException(404, "找不到影片")
     if request.headers.get("sec-fetch-dest") not in ("video", None) or request.headers.get("sec-fetch-site") not in ("same-origin", None):
         raise HTTPException(403, "影片只能在本站播放")
@@ -288,8 +277,7 @@ def video(key: str, request: Request):
         r = cur.fetchone()
     if not r or not r["local_file"]:
         raise HTTPException(404, "找不到影片")
-    folder = CCU_VIDEO_DIR if key.startswith("v") else MEDIA_DIR
-    path = os.path.join(folder, os.path.basename(r["local_file"]))
+    path = os.path.join(CCU_VIDEO_DIR, os.path.basename(r["local_file"]))
     if not os.path.isfile(path):
         raise HTTPException(404, "找不到影片")
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600", "Content-Disposition": "inline"})
@@ -370,85 +358,6 @@ def my_practice(user=Depends(require_user)):
             if k in r:
                 r[k] = int(r[k] or 0)
     return dict(ok=True, summary=summary, words=per_word, recent=recent)
-
-
-# ── 管理 ──
-@app.get("/api/admin/stats")
-def stats(user=Depends(require_admin)):
-    with db.cursor() as cur:
-        cur.execute("SELECT (SELECT COUNT(*) FROM users) users, (SELECT COUNT(*) FROM words) words, "
-                    "(SELECT COUNT(*) FROM sign_videos) videos, (SELECT COUNT(*) FROM recognitions) recognitions, "
-                    "(SELECT COUNT(*) FROM recognitions WHERE created_at >= CURDATE()) today, "
-                    "(SELECT ROUND(AVG(latency_ms)) FROM recognitions) avg_ms, (SELECT COUNT(*) FROM practice_records) practices")
-        totals = {k: int(v or 0) for k, v in cur.fetchone().items()}
-        cur.execute("""SELECT w.text, COUNT(*) n FROM recognitions r JOIN words w ON w.id=r.top1_word_id
-                       GROUP BY w.id, w.text ORDER BY n DESC LIMIT 10""")
-        popular = cur.fetchall()
-        cur.execute("""SELECT w.id, w.text, v.label, v.video_key, u.display_name creator, w.created_at FROM words w
-                       JOIN sign_videos v ON v.word_id=w.id LEFT JOIN users u ON u.id=w.created_by
-                       WHERE w.source='custom' ORDER BY w.id DESC""")
-        custom = cur.fetchall()
-    for r in custom:
-        r["created_at"] = r["created_at"].strftime("%Y-%m-%d %H:%M")
-    return dict(ok=True, totals=totals, popular=popular, custom=custom, device=engine.device)
-
-
-@app.post("/api/admin/words")
-def add_word(text: str = Form(...), label: str = Form(""), frames: str = Form(...),
-                   video_file: UploadFile = File(...), user=Depends(require_admin)):
-    """新增詞彙：上傳 1 支示範影片（瀏覽器已抽好畫面與骨架），算出向量後寫入資料庫，馬上可以辨識"""
-    text = text.strip()
-    if not re.fullmatch(r"[\w\u3400-\u9fff（）()]{1,16}", text):
-        raise HTTPException(400, "詞彙名稱只能是 1～16 個中英文或數字")
-    data = video_file.file.read(30 * 1024 * 1024 + 1)
-    if len(data) > 30 * 1024 * 1024:
-        raise HTTPException(413, "影片不能超過 30MB")
-    if not (data[4:8] == b"ftyp" or data[:4] == b"\x1aE\xdf\xa3"):
-        raise HTTPException(400, "只接受 MP4 或 WebM 影片")
-    items, _ = parse(json.loads(frames))
-    clip, err = engine.frames(items)
-    if clip is None:
-        raise HTTPException(400, f"無法從影片取得手語畫面：{err}")
-    emb = engine.embed(clip)
-    with db.cursor() as cur:
-        cur.execute("SELECT id, source FROM words WHERE text=%s", (text,))
-        w = cur.fetchone()
-        if w and w["source"] == "ccu":
-            raise HTTPException(409, "字典裡已經有這個詞")
-        if w:
-            wid = w["id"]
-        else:
-            cur.execute("INSERT INTO words (text, level, source, created_by) VALUES (%s,'new','custom',%s)", (text, user["id"]))
-            wid = cur.lastrowid
-        key = f"c{secrets.randbelow(10**6):06d}"
-        name = key + (".mp4" if data[4:8] == b"ftyp" else ".webm")
-        with open(os.path.join(MEDIA_DIR, name), "wb") as f:
-            f.write(data)
-        cur.execute("INSERT INTO sign_videos (word_id, video_key, label, local_file, embedding) VALUES (%s,%s,%s,%s,%s)",
-                    (wid, key, label.strip()[:64] or text, name, emb.tobytes()))
-    n = reload_dictionary()
-    return dict(ok=True, word_id=wid, video_key=key, frames=len(clip), dictionary_videos=n, check=engine.top(emb, 3))
-
-
-@app.delete("/api/admin/words/{word_id}")
-def delete_word(word_id: int, user=Depends(require_admin)):
-    with db.cursor() as cur:
-        cur.execute("SELECT source FROM words WHERE id=%s", (word_id,))
-        w = cur.fetchone()
-        if not w:
-            raise HTTPException(404, "找不到這個詞")
-        if w["source"] != "custom":
-            raise HTTPException(400, "只能刪除管理員新增的詞")
-        cur.execute("SELECT local_file FROM sign_videos WHERE word_id=%s", (word_id,))
-        files = [r["local_file"] for r in cur.fetchall() if r["local_file"]]
-        cur.execute("DELETE FROM words WHERE id=%s", (word_id,))
-    for f in files:
-        try:
-            os.remove(os.path.join(MEDIA_DIR, os.path.basename(f)))
-        except OSError:
-            pass
-    reload_dictionary()
-    return dict(ok=True)
 
 
 @app.get("/api/health")

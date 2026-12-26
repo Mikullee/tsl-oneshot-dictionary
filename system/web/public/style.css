@@ -308,5 +308,5 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-/* 很窄的手機：網站名稱有八個字，縮小才放得下選單 */
-@media (max-width: 389px) { header { gap: 8px; font-size: clamp(13px, 4.2vw, 16px); } header nav { gap: clamp(8px, 2.8vw, 12px); } }
+/* 很窄的手機：網站名稱比較長，縮小才放得下選單 */
+@media (max-width: 430px) { header { gap: 8px; font-size: clamp(13px, 4.2vw, 16px); } header nav { gap: clamp(8px, 2.8vw, 12px); } }

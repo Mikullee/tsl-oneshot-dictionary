@@ -38,7 +38,7 @@ const ready = Promise.all([api("/api/words"), data("desc.json"), data("groups.js
     if (a) { a.videos.push(...w.videos.filter(v => !a.videos.some(x => x.key === v.key))); byId.set(w.id, a); } else { w.text = t; byText.set(t, w); byId.set(w.id, w); }
   }
   words = [...byText.values()]; desc = d || {}; signs = s || {}; for (const w of words) for (const v of w.videos) byKey.has(v.key) ? byKey.get(v.key).push(w) : byKey.set(v.key, [w]);   // 手勢相同的詞共用一支示範
-  groups = (g || []).map(([name, list]) => ({ name, list: list.map(t => byText.get(t)).filter(Boolean) })); const placed = new Set(groups.flatMap(x => x.list)), rest = words.filter(w => !placed.has(w));
+  groups = (g || []).map(([name, list, head]) => ({ name, head, list: list.map(t => byText.get(t)).filter(Boolean) })); const placed = new Set(groups.flatMap(x => x.list)), rest = words.filter(w => !placed.has(w));
   if (rest.length) groups.push({ name: groups.length ? "其他" : "所有的詞", list: rest });          // 管理員新加的詞還沒有分類
   lessons = TOPICS.map(([name, list]) => ({ name, list: list.split(" ").map(t => byText.get(t)).filter(w => w && w.level !== "hard") }));
 });
@@ -216,11 +216,11 @@ function dictPage() {
   const nav = $("#kinds");
   const open = (name, move) => {
     const g = groups.find(x => x.name === name) || groups[0], list = $("#kindList"); openKind = g.name;
-    [...nav.children].forEach(b => { const on = b.dataset.name === g.name; b.setAttribute("aria-pressed", on); if (on) nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: move && !still ? "smooth" : "auto" }); });
+    nav.querySelectorAll("button").forEach(b => { const on = b.dataset.name === g.name; b.setAttribute("aria-pressed", on); if (on) nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: move && !still ? "smooth" : "auto" }); });
     put("#kindName", g.name); if (list.dataset.name !== g.name) { list.replaceChildren(...g.list.map(w => tile(w))); list.dataset.name = g.name; }   // 單詞頁可能換過分類，要看畫面上現在是哪一類
     if (move) scrollTo(0, innerWidth <= 760 ? Math.min(scrollY, $("#kinds").offsetTop) : 0);
   };
-  if (!nav.children.length) nav.replaceChildren(...groups.map(g => { const b = btn(g.name, () => open(g.name, true), "topic"); b.dataset.name = g.name; b.append(el("small", "", g.list.length)); return b; }));
+  if (!nav.children.length) nav.replaceChildren(...groups.flatMap((g, i) => { const b = btn("", () => open(g.name, true), "topic"); b.dataset.name = g.name; b.append(el("span", "", g.name), el("small", "", g.list.length)); return g.head && g.head !== groups[i - 1]?.head ? [el("h3", "", g.head), b] : [b]; }));
   open(openKind, false); scrollTo(0, dictY);
 }
 

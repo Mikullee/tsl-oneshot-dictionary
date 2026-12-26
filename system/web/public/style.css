@@ -132,9 +132,12 @@ body:is([data-view="look"], [data-view="learn"]) header { position: absolute; in
 body[data-view="dict"] header { position: absolute; inset: 0 0 auto; z-index: 3; }
 #v-dict { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); }
 #v-dict .side { padding-block: 0; min-height: 100dvh; }
-.rail { position: sticky; top: 0; align-self: stretch; padding: 92px 0 24px; }
-#kinds { margin: 16px 0 0 -18px; }
-#kinds .topic { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: clamp(34px, 4.1dvh, 48px); padding-right: 24px; font-size: clamp(17px, 2dvh, 21px); }
+.rail { position: sticky; top: 0; align-self: stretch; max-height: 100dvh; padding: 92px 0 20px 18px; margin-left: -18px; overflow-y: auto; scrollbar-width: none; }
+#kinds { margin: 0 0 0 -18px; }
+#kinds h3 { margin: clamp(10px, 1.9dvh, 22px) 0 4px 18px; font: 400 16px/1.4 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: var(--soft); }
+#kinds .topic { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: clamp(26px, 3.65dvh, 46px); padding-right: 24px; font-size: clamp(17px, 2dvh, 21px); }
+#kinds .topic:hover { text-decoration: none; }
+@media (hover: hover) { #kinds .topic:not([aria-pressed="true"]):hover span { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 7px; } }
 #kinds small { font: 400 15px/1 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: var(--soft); font-variant-numeric: tabular-nums; }
 #v-dict .main { padding-top: 92px; }
 #v-dict h1 { font-size: clamp(32px, 3vw, 46px); }
@@ -269,6 +272,7 @@ button.name { text-decoration: underline; text-decoration-color: var(--edge); te
   .rail h2 { margin: 0; padding: 64px var(--pad) 8px; background: var(--grey); }
   #kinds { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; margin: 0; padding: 6px calc(var(--pad) - 14px); overflow-x: auto; background: var(--grey); scrollbar-width: none; }
   #kinds .topic { flex: none; width: auto; gap: 6px; min-height: 44px; padding: 0 14px; font-size: 17px; }
+  #kinds h3 { flex: none; align-self: center; margin: 0 4px 0 14px; }
   #kinds [aria-pressed="true"] small { color: inherit; }
   #v-dict .main { padding-top: 22px; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; margin-top: 14px; }

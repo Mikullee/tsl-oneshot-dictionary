@@ -23,7 +23,7 @@
 |---|---|
 | 查手語 `#look` | 對著鏡頭比一個詞，從最像的幾個裡挑；也可以打中文找示範 |
 | 學手語 `#learn` | 依情境挑生活常用的詞，看示範、跟著比 |
-| 字典 `#dict` | 所有可以比的詞，分 18 類（`groups.json`，由 `optimize/make_groups.py` 從 `word_groups.txt` 產生）。縮圖由 `optimize/make_thumbs.py` 從示範影片產生，放在 `THUMB_DIR`，不進 git；容易看錯的詞在 `signs.json`（`optimize/make_signs.py`） |
+| 字典 `#dict` | 所有可以比的詞，分兩大區、17 類（`groups.json`，由 `optimize/make_groups.py` 從 `word_groups.txt` 產生）。縮圖由 `optimize/make_thumbs.py` 從示範影片產生，放在 `THUMB_DIR`，不進 git；容易看錯的詞在 `signs.json`（`optimize/make_signs.py`） |
 
 舊介面（登入、練習紀錄、上傳影片、管理員新增詞彙）已拿掉，對應的 API 還在。
 

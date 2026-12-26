@@ -15,7 +15,7 @@
 | 詞表、示範影片、練習指定的詞 | ✓ | ✓ |
 | 保存練習紀錄、看「我的練習」 | | ✓ |
 
-加詞由開發者處理：準備 1 支示範影片，用 `optimize/build_site.py` 重做字典檔，再重建資料庫，不必重新訓練模型。
+加詞由開發者處理：準備 1 支示範影片，用 `model/build_site.py` 重做字典檔，再重建資料庫，不必重新訓練模型。
 
 ## 介面
 程式在 `web/public/`，有四個入口：
@@ -27,7 +27,7 @@
 | 字典 `#dict` | 所有可以比的詞，分兩大區、17 類 |
 | 登入 `#me` | 註冊、登入，看自己練過哪些詞、最好第幾名。不登入也能查和學 |
 
-字典頁的分類是 `groups.json`（`optimize/make_groups.py` 產生），容易看錯的詞是 `signs.json`（`optimize/make_signs.py` 產生）。示範縮圖由 `optimize/make_thumbs.py` 產生，放在 `THUMB_DIR`，不在 GitHub 上。
+字典頁的分類是 `groups.json`（`model/make_groups.py` 產生），容易看錯的詞是 `signs.json`（`model/make_signs.py` 產生）。示範縮圖由 `model/make_thumbs.py` 產生，放在 `THUMB_DIR`，不在 GitHub 上。
 
 ## 自動切段
 在瀏覽器判斷（`web/public/segmenter.js`），時間規則和訓練時相同：
@@ -46,11 +46,11 @@ docker compose up -d --build
 # 網站：http://127.0.0.1:8095/（攝影機需要 HTTPS，對外請接反向代理或 Cloudflare Tunnel）
 ```
 
-模型檔不在 GitHub 上（見專案根目錄的 README「檔案」一節）：
+模型檔不在 GitHub 上（取得方式見[重跑步驟](../docs/重跑步驟.md)）：
 - `logos_autsl_wlasl_model.pth`：Logos 原始權重（作者公開）
 - `logos_tsl_tail.pt`：用台灣手語微調後的最後 8 層
 - `signmatch_tsl.pt`：用台灣手語訓練過的 SignMatch
-- `dictionary_site.npz`、`words.json`：1,532 詞字典的示範影片向量與詞表（`optimize/build_site.py` 產生）
+- `dictionary_site.npz`、`words.json`：1,532 詞字典的示範影片向量與詞表（`model/build_site.py` 產生）
 
 ## 隱私
 - 攝影機畫面只有比劃的那幾秒會送到伺服器，運算完就丟掉，不存檔。

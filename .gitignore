@@ -27,7 +27,10 @@ release/
 sheets/
 bigq/
 k42*
-tools/be/
+model/be/
+prep/
+ext/
+site/
 final1000*
 cv_pooled*
 .env

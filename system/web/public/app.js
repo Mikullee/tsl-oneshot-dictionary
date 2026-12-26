@@ -27,7 +27,7 @@ const TOPICS = [
   ["約個時間", "今天 明天 昨天 早上 中午 下午 晚上 每天 馬上 以後"],
   ["出門走走", "去 哪裡 走 開車 火車 捷運 高鐵 旅行 下雨 買"]];
 let words = [], byId = new Map(), desc = {}, lessons = [], groups = [], signs = {}, byKey = new Map();
-// 語料庫的記號改成一般寫法：「買++」是同一個手語連比兩次，就是「買」；同一個詞的幾種寫法合成一個。規則和 optimize/make_groups.py 相同
+// 語料庫的記號改成一般寫法：「買++」是同一個手語連比兩次，就是「買」；同一個詞的幾種寫法合成一個。規則和 model/make_groups.py 相同
 const ALIAS = { line: "LINE", Line: "LINE", "LINE (通訊軟體)": "LINE", "李(姓)": "李" };
 const clean = t => ALIAS[t] || t.replace(/\+\+$|\?$|_[A-Z](?=\()|\(指人\)/g, "");
 const data = f => fetch(f).then(r => r.json()).catch(() => null);

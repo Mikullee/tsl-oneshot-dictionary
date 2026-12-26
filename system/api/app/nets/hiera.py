@@ -1,4 +1,4 @@
-"""第二個模型：SignMatch 的影片編碼器（Hiera-B，32 格；Wong 等 2026，arXiv 2609.01886，只限非商業使用），內容和 optimize/hiera.py 相同。
+"""第二個模型：SignMatch 的影片編碼器（Hiera-B，32 格；Wong 等 2026，arXiv 2609.01886，只限非商業使用），內容和 model/hiera.py 相同。
 輸出是所有小塊向量的平均（768 維）。"""
 import torch
 import torch.nn as nn

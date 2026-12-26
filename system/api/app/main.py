@@ -4,7 +4,7 @@
 詞彙：GET /api/words、GET /api/videos/{key}
 帳號：POST /api/auth/register|login|logout、GET /api/auth/me
 練習：GET /api/me/practice
-加詞：沒有網頁功能，由開發者重做字典檔（optimize/build_site.py）
+加詞：沒有網頁功能，由開發者重做字典檔（model/build_site.py）
 """
 import json
 import os
@@ -40,7 +40,7 @@ def seed():
     with db.cursor() as cur:
         cur.execute("SELECT COUNT(*) n FROM words")
         if cur.fetchone()["n"] == 0:
-            site = os.path.exists(os.path.join(MODEL_DIR, "dictionary_site.npz"))   # 1,532 詞版（optimize/build_site.py）
+            site = os.path.exists(os.path.join(MODEL_DIR, "dictionary_site.npz"))   # 1,532 詞版（model/build_site.py）
             z = np.load(os.path.join(MODEL_DIR, "dictionary_site.npz" if site else "dictionary1000.npz"))
             emb = {str(k): v.astype(np.float32) for k, v in zip(z["videos"], z["emb_finetuned"])}
             for w in json.load(open(os.path.join(MODEL_DIR, "words.json") if site else SEED_FILE, encoding="utf-8")):
